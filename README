@@ -86,6 +86,8 @@ LLDB 调试（脚本先配置并构建 Debug 目标）：
 
 检查脚本运行 IR、分析/SSA、优化三组测试及三个示例。包括分支、循环、重复边、不可达块、逃逸和 volatile 的正反例；24 个确定性 CFG 的 576 组输入同时验证 mem2reg 与全部 36 项组合结果；另测循环、全局量、函数调用与可观察调用序列。测试解释器只覆盖受支持的整数 IR，不作为 Nova 语义实现。
 
-本轮验证：Debug/Release 的 4 项 CTest 全通过；直接检查与 AddressSanitizer/UndefinedBehaviorSanitizer 检查均通过 19 组 IR、15 组分析/SSA、46 组优化测试和示例。示例变换前后的文本另通过 llvm-as 校验；该工具仅作独立格式验证，不是编译器运行依赖，也不参与自研优化。
+Pass 阶段验证：Debug/Release 的 4 项中端 CTest 全通过；直接检查与 AddressSanitizer/UndefinedBehaviorSanitizer 检查均通过 19 组 IR、15 组分析/SSA、46 组优化测试和示例。示例变换前后的文本另通过 llvm-as 校验；该工具仅作独立格式验证，不是编译器运行依赖，也不参与自研优化。
+
+公共诊断阶段验证：Debug/Release 各 6 项 CTest 全通过，包含原有 4 项及诊断核心、中端适配测试；诊断目录单独构建通过严格警告及 AddressSanitizer/UndefinedBehaviorSanitizer 测试，中英语言包和 JSON 示例通过实际解析验证。示例故意报告错误，正常演示退出码为 1。可运行 ./build/clang-debug/diagnostics/nvc-diagnostics-demo --lang diagnostics/locales/zh-CN.lang 查看中文输出。
 
 检查脚本不链接 LLVM 库、不调用 LLVM 的分析/优化实现，也不依赖网络或外部测试框架，临时构建产物在退出后清理。目标配置由调用方显式提供，不由运行示例的宿主机器推导。
