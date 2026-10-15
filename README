@@ -7,9 +7,13 @@ Nova 编译器中端，C++17 自研，目标优先 x86-64。语言实施规范�
 - docs/middle-end/Nova-AST交接契约-单文件版.md
 - docs/middle-end/passes.md
 
-当前已实现底层 IR 的类型、整数常量、使用关系、函数、基本块、phi、分支、直接调用、基础校验和确定性文本输出。支持的整数宽度为 1–64 位；double/ptr 支持签名与值传递，不含浮点运算或内存操作。
+当前已实现底层 IR 的类型、整数常量、使用关系、函数、基本块、phi、分支、直接调用、标量 alloca/load/store、基础校验和确定性文本输出。支持的整数宽度为 1–64 位；double/ptr 支持签名、值传递与标量存取，不含浮点运算。直接访问标量 alloca 时要求存取类型一致，尚不支持类型重解释、聚合、GEP 或原子操作。
 
-AST lowering、内存/聚合/全局对象、运行时 ABI 和正式 Pass 管线尚未实现。底层 add/sub/mul 为无溢出标志的整数 IR 运算，不代表已完成 Nova 的溢出 trap lowering。
+Pass 管线已注册 verify、domtree、mem2reg；其余 33 项明确拒绝执行。提供独立支配树、支配边界、分析缓存和 CFG 变更失效机制。管线在运行前及每个 Pass 后校验 IR。
+
+mem2reg 将入口块中不逃逸、非 volatile、读取前必有写入的标量栈槽提升为 SSA，支持分支、循环和重复 CFG 边；按活跃性插入 phi。不能安全提升的槽保留，不补零或 undef，包括未初始化读取、不可达使用，以及需要从不可达前驱补齐 phi 的情况。具体范围与验收记录见 docs/middle-end/passes.md。
+
+AST lowering、聚合/全局对象、运行时 ABI 和完整优化管线尚未实现。底层 add/sub/mul 为无溢出标志的整数 IR 运算，不代表已完成 Nova 的溢出 trap lowering。
 
 示例使用 x86_64-unknown-unknown，只指定架构，不选择目标 OS 或完整 DataLayout；它是 IR 基础设施演示，尚不是可交付后端的完整编译结果。
 
@@ -19,6 +23,8 @@ AST lowering、内存/聚合/全局对象、运行时 ABI 和正式 Pass 管线�
     cmake --build build
     ctest --test-dir build --output-on-failure
     ./build/nvc-ir-demo
+    ./build/nvc-mem2reg-demo --before
+    ./build/nvc-mem2reg-demo
 
 直接使用可用 C++17 编译器检查：
 
@@ -27,5 +33,7 @@ AST lowering、内存/聚合/全局对象、运行时 ABI 和正式 Pass 管线�
 编译器支持 AddressSanitizer/UndefinedBehaviorSanitizer 时：
 
     NVC_SANITIZE=1 sh tools/check-middle.sh
+
+检查脚本运行 IR 与 Pass 两组测试，并生成两个示例。Pass 测试包含分支、循环、重复边、不可达块、逃逸和 volatile 的正反例，以及 576 次确定性输入的优化前后结果对比；测试解释器只覆盖底层整数 IR，不作为 Nova 语义实现。
 
 检查脚本不依赖 LLVM、网络或外部测试框架，临时构建产物在退出后清理。目标配置由调用方显式提供，不由运行示例的宿主机器推导。

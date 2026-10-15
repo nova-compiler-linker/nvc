@@ -13,13 +13,27 @@ case "${NVC_SANITIZE:-0}" in
   *) echo 'NVC_SANITIZE must be 0 or 1' >&2; exit 2 ;;
 esac
 
-"$cxx" -std=c++17 -Wall -Wextra -Werror -pedantic "$@" -I include \
-  lib/ir/IR.cpp lib/ir/Verifier.cpp lib/ir/Printer.cpp tests/middle/ir_test.cpp \
-  -o "$build_dir/ir-tests"
-"$build_dir/ir-tests"
+for source in lib/ir/*.cpp lib/middle/*.cpp; do
+  object_name=$(basename "$(dirname "$source")")-$(basename "$source" .cpp)
+  "$cxx" -std=c++17 -Wall -Wextra -Werror -pedantic "$@" -I include \
+    -c "$source" -o "$build_dir/$object_name.o"
+done
 
-"$cxx" -std=c++17 -Wall -Wextra -Werror -pedantic "$@" -I include \
-  lib/ir/IR.cpp lib/ir/Verifier.cpp lib/ir/Printer.cpp tools/ir_demo.cpp \
-  -o "$build_dir/ir-demo"
+build_program() {
+  program_source=$1
+  program_name=$2
+  shift 2
+  "$cxx" -std=c++17 -Wall -Wextra -Werror -pedantic "$@" -I include \
+    "$program_source" "$build_dir"/*.o -o "$build_dir/$program_name"
+}
+
+build_program tests/middle/ir_test.cpp ir-tests "$@"
+"$build_dir/ir-tests"
+build_program tests/middle/pass_test.cpp pass-tests "$@"
+"$build_dir/pass-tests"
+build_program tools/ir_demo.cpp ir-demo "$@"
 "$build_dir/ir-demo" > "$build_dir/demo.ll"
-echo 'IR demo generated and verified'
+build_program tools/mem2reg_demo.cpp mem2reg-demo "$@"
+"$build_dir/mem2reg-demo" --before > "$build_dir/memory.ll"
+"$build_dir/mem2reg-demo" > "$build_dir/ssa.ll"
+echo 'IR and mem2reg demos generated and verified'
