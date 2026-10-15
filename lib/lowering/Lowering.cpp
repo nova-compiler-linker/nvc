@@ -63,7 +63,7 @@ private:
   Function* string_compare_ = nullptr;
   Value* roots_ = nullptr;
   bool ctor_preamble_ = false;
-  bool managed_needed_ = false;
+  bool managed_needed_ = false, borrowing_needed_ = false;
   bool async_ = false, generator_ = false;
   Value* frame_ = nullptr;
   std::size_t frame_bytes_ = 16, result_offset_ = 16;
@@ -550,7 +550,7 @@ void Lowerer::lowerFunction(ast::DeclId id) {
   function_id_ = id.value; function_ = functions_.at(id.value); block_ = &function_->addBlock();
   borrow_handles_.clear();borrow_values_.clear();regions_.clear();all_regions_.clear();loop_region_depths_.clear();
   rootsEnter();
-  auto& function_region=rt("region_enter",context().pointerType(),{&context().nullPointer()});regions_.push_back(&function_region);all_regions_[function(id).function_scope.value]=&function_region;
+  if(borrowing_needed_){auto& function_region=rt("region_enter",context().pointerType(),{&context().nullPointer()});regions_.push_back(&function_region);all_regions_[function(id).function_scope.value]=&function_region;}
   evaluated_.clear(); slots_.clear(); loops_.clear(); scope_handles_.clear(); scope_stack_.clear();
   const auto& f = function(id);
   if (f.self_parameter) { auto& self = slot(context().pointerType()); builder().store(function_->argument(0), self); slots_[f.self_parameter->value] = &self; rootValue(function_->argument(0)); }
@@ -598,6 +598,8 @@ void Lowerer::lowerFunction(ast::DeclId id) {
 LoweredModule Lowerer::run() {
   validate();
   for (const auto& t : unit_.types) if (!std::holds_alternative<ast::BuiltinType>(t) || std::get<ast::BuiltinType>(t).kind == ast::BuiltinKind::String) managed_needed_ = true;
+  for (const auto& e : unit_.expressions) if(e.info.category==ast::Category::Borrow||e.info.borrow)borrowing_needed_=true;
+  for (const auto& d : unit_.declarations) if(const auto* v=std::get_if<ast::VariableDecl>(&d.payload);v&&v->binding!=ast::BindingMode::Value)borrowing_needed_=true;
   for (const auto& d : unit_.declarations) if (const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); f && f->execution != ast::ExecutionKind::Sync) managed_needed_ = true;
   for(std::uint32_t i=1;i<=unit_.declarations.size();++i)if(std::holds_alternative<ast::ClassDecl>(unit_.declarations[i-1].payload)) (void)classLayout({i});
   declareFunctions();
@@ -939,7 +941,7 @@ Value* Lowerer::lowerBlock(const ast::BlockExpr& block) {
   const auto depth = scope_stack_.size();
   const auto region_depth=regions_.size();
   Value* parent=regions_.empty()?static_cast<Value*>(&context().nullPointer()):regions_.back();
-  auto& region=rt("region_enter",context().pointerType(),{parent});regions_.push_back(&region);all_regions_[block.scope.value]=&region;
+  if(borrowing_needed_){auto& region=rt("region_enter",context().pointerType(),{parent});regions_.push_back(&region);all_regions_[block.scope.value]=&region;}
   if (async_) {
     auto& task = readAt(*frame_, 8, context().pointerType());
     auto& scope = rt("scope_enter", context().pointerType(), {&task});
@@ -1225,14 +1227,14 @@ void Lowerer::lowerEach(ast::StmtId id, const ast::ForEachStmt& n) {
   Value* data = nullptr; Value* length = nullptr; ast::TypeId element_type{};
   if (n.kind == ast::IterableKind::String || n.kind == ast::IterableKind::StringSlice) {
     if (!builtin(expression(n.iterable).info.type, ast::BuiltinKind::String) || !builtin(variable(n.variable).type, ast::BuiltinKind::Char)) fail("lowering_invalid_ast", "string iterable type mismatch");
-    if (expression(n.iterable).info.category != ast::Category::Value) value = &builder().load(stringType(), requireValue(value));
+    if (expression(n.iterable).info.category != ast::Category::Value) {if(expression(n.iterable).info.category==ast::Category::Borrow)value=&borrowAddress(requireValue(value));value=&builder().load(stringType(),requireValue(value));}
     data = &stringPart(requireValue(value), 0); length = &stringPart(requireValue(value), 1); element_type = variable(n.variable).type;
   } else {
     if (const auto* fixed = std::get_if<ast::FixedArrayType>(&semantic)) element_type = fixed->element;
     else if (const auto* parameter = std::get_if<ast::ArrayParameterType>(&semantic); parameter && parameter->element) element_type = *parameter->element;
     else fail("lowering_invalid_ast", "erased array parameter cannot be iterated");
     if (!sameType(element_type, variable(n.variable).type)) fail("lowering_invalid_ast", "array iteration element type mismatch");
-    if (expression(n.iterable).info.category != ast::Category::Value) value = &builder().load(arrayType(), requireValue(value));
+    if (expression(n.iterable).info.category != ast::Category::Value) {if(expression(n.iterable).info.category==ast::Category::Borrow)value=&borrowAddress(requireValue(value));value=&builder().load(arrayType(),requireValue(value));}
     data = &arrayPart(requireValue(value), 0); auto& shape = arrayPart(requireValue(value), 1); length = &shapeValue(shape, 1);
   }
   auto& index = slot(context().intType(64)); builder().store(integer(64, 0), index);
@@ -1296,6 +1298,7 @@ void Lowerer::emit(ast::StmtId id) {
   }, s.payload);
   active_stmt_.erase(id.value); current_ = previous;
 }
+#include "Borrowing.inc"
 #include "Constants.inc"
 #include "Managed.inc"
 #include "Async.inc"

@@ -29,12 +29,12 @@ Value* Lowerer::awaitTask(const ast::AwaitExpr& n, ast::TypeId result) {
   auto& ready = rt("task_poll", context().intType(1), {&requireValue(task), frame_}); suspendOn(ready);
   if (type(result).isVoid()) return nullptr;
   auto& address = rt("task_result", context().pointerType(), {task});
-  if (function(task_type.function).result.mode != ast::ResultMode::Value) return &mark(builder().load(context().pointerType(), address));
+  if (function(task_type.function).result.mode != ast::ResultMode::Value) {auto& handle=mark(builder().load(context().pointerType(),address));borrow_handles_.insert(&handle);return &handle;}
   return &mark(builder().load(type(result), address));
 }
 void Lowerer::finishTask(Value* result) {
   if (result) writeAt(*frame_, result_offset_, *result);
-  exitScopes(0);
+  exitScopes(0); leaveRegions(0);
   auto& task = readAt(*frame_, 8, context().pointerType());
   (void)rt(generator_ ? "stream_complete" : "task_complete", context().voidType(), {&task});
   builder().retVoid();
@@ -99,8 +99,10 @@ void Lowerer::lowerAsync(ast::DeclId id) {
   auto& resume = module().addFunction(ramp->name()+".resume", context().voidType(), {&context().pointerType()}, false, ir::Linkage::Internal);
   function_ = &resume; function_id_ = id.value; block_ = &resume.addBlock();
   async_ = true; generator_ = f.execution == ast::ExecutionKind::Generator; frame_ = &resume.argument(0); roots_ = nullptr;
+  borrow_handles_.clear();borrow_values_.clear();regions_.clear();all_regions_.clear();loop_region_depths_.clear();
   evaluated_.clear(); slots_.clear(); loops_.clear(); loop_depths_.clear(); loop_streams_.clear(); scope_stack_.clear(); scope_handles_.clear(); parameter_offsets_.clear(); states_.clear(); frame_bytes_ = 16;
   const auto& result_type = f.result.mode == ast::ResultMode::Value ? type(f.result.type) : context().pointerType();
+  if(borrowing_needed_){auto& region=rt("region_enter",context().pointerType(),{&context().nullPointer()});regions_.push_back(&region);all_regions_[f.function_scope.value]=&region;}
   result_offset_ = reserveFrame(result_type);
   std::vector<std::size_t> pointer_map{8};
   if (result_type.kind() == TypeKind::Pointer || result_type.isAggregate()) pointer_map.push_back(result_offset_);
@@ -114,7 +116,7 @@ void Lowerer::lowerAsync(ast::DeclId id) {
     if (&physical == &arrayType()) pointer_map.push_back(at+8);
     auto& value = readAt(*frame_, at, physical);
     if (v.binding == ast::BindingMode::Value) { auto& address = slot(physical); builder().store(value, address); slots_[p.value] = &address; }
-    else slots_[p.value] = &value;
+    else {slots_[p.value]=&value;borrow_handles_.insert(&value);}
   }
   (void)emit(*f.body);
   if (!block_->terminated()) {
@@ -153,6 +155,7 @@ void Lowerer::lowerAsync(ast::DeclId id) {
       auto& done = resume.addBlock(); auto& wait = resume.addBlock(); builder().conditionalBranch(ready, done, wait);
       block_ = &wait; builder().retVoid(); block_ = &done;
     }
+    for(const auto& region:all_regions_){auto& handle=readAt(*frame_,spill_offsets_.at(region.second),context().pointerType());(void)rt("region_leave",context().voidType(),{&handle});}
     auto& task = readAt(*frame_, 8, context().pointerType()); (void)rt("stream_complete", context().voidType(), {&task}); builder().retVoid();
   }
   frame_bytes_ = (frame_bytes_+7)/8*8;

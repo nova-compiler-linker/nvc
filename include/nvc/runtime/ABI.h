@@ -12,6 +12,7 @@ struct Shape { std::int64_t rank, total; }; // followed by rank i64 dimensions
 struct Array { void* data; const Shape* shape; };
 struct Task;
 struct Scope;
+struct Borrow;
 using Resume=void(*)(void* frame);
 struct FrameHeader { std::uint32_t state, reserved; Task* task; };
 struct VTableHeader { String class_name; String(*to_string)(void* self); };
@@ -43,7 +44,14 @@ void NOVA_RUNTIME_NAME(root_slot)(void* token,void* slot,std::int32_t kind);
 // of pointer fields, repeated at stride*k for k in [0,repeat).
 void* NOVA_RUNTIME_NAME(allocate)(std::int64_t size,std::int32_t alignment,const void* offsets,
                                  std::int32_t offset_count,std::int64_t stride,std::int64_t repeat);
-void NOVA_RUNTIME_NAME(borrow_validate)(void* address,void* owner,std::int32_t origin);
+void* NOVA_RUNTIME_NAME(region_enter)(void* parent);
+void NOVA_RUNTIME_NAME(region_bind)(void* region,void* slot);
+void NOVA_RUNTIME_NAME(region_leave)(void* region);
+nova::runtime::v1::Borrow* NOVA_RUNTIME_NAME(borrow_create)(void* address,void* owner,
+    std::int32_t origin,void* region,std::int32_t copy_bytes,std::int32_t copy_flags,
+    std::int32_t referent_kind,nova::runtime::v1::Borrow* parent);
+void* NOVA_RUNTIME_NAME(borrow_address)(nova::runtime::v1::Borrow* borrow,nova::runtime::v1::String file,
+    std::int32_t line,std::int32_t column,std::int32_t end_line,std::int32_t end_column);
 nova::runtime::v1::Task* NOVA_RUNTIME_NAME(task_create)(nova::runtime::v1::Resume resume,
     std::int64_t frame_size,std::int64_t result_offset,std::int32_t result_size,
     std::int32_t generator,const void* gc_offsets,std::int32_t gc_count);

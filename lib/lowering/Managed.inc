@@ -104,6 +104,7 @@ Value& Lowerer::objectValue(ast::ExprId id) {
   auto* value = emit(id);
   if (block_->terminated()) fail("lowering_invalid_ast", "non-completing receiver in object operation");
   if (expression(id).info.category == ast::Category::Value) return requireValue(value);
+  if(expression(id).info.category==ast::Category::Borrow)value=&borrowAddress(requireValue(value));
   return mark(builder().load(context().pointerType(), requireValue(value)));
 }
 void Lowerer::initializeFields(ast::DeclId id) {
@@ -183,7 +184,7 @@ Value* Lowerer::arrayIndex(const ast::IndexExpr& n) {
   if (auto* parameter = std::get_if<ast::ArrayParameterType>(&semantic)) element = parameter->element;
   if (!element) fail("lowering_invalid_ast", "erased array parameters cannot be indexed");
   auto* object = emit(n.object); if (block_->terminated()) return nullptr;
-  if (expression(n.object).info.category != ast::Category::Value) object = &builder().load(arrayType(), requireValue(object));
+  if (expression(n.object).info.category != ast::Category::Value) {if(expression(n.object).info.category==ast::Category::Borrow)object=&borrowAddress(requireValue(object));object=&builder().load(arrayType(),requireValue(object));}
   auto& data = arrayPart(requireValue(object), 0); auto& shape = arrayPart(requireValue(object), 1);
   auto& rank = shapeValue(shape, 0); auto& wrong_rank = builder().compare(Predicate::NE, rank, integer(64, static_cast<std::int64_t>(n.indices.size())));
   guard(wrong_rank, "NOVA-R-BOUNDS", options_.runtime.bounds_code);

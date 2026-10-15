@@ -12,6 +12,10 @@
 #include "nvc/runtime/ABI.h"
 
 namespace nova::runtime::v1 {
+struct Borrow {
+  void* address; void* owner; void* region; Borrow* parent;
+  std::vector<unsigned char> copy;
+};
 struct Scope { Task* owner; std::vector<Task*> children; bool closing = false; };
 struct Task {
   void (*resume)(void*);
@@ -27,11 +31,16 @@ using nova::runtime::v1::String;
 using nova::runtime::v1::Task;
 using nova::runtime::v1::Scope;
 using nova::runtime::v1::Argument;
+using nova::runtime::v1::Borrow;
 namespace {
 std::vector<std::unique_ptr<Task>> tasks;
 std::vector<std::unique_ptr<Scope>> scopes;
 std::vector<void*> heaps;
 std::deque<Task*> ready;
+struct Region { bool active=true; };
+std::vector<std::unique_ptr<Region>> regions;
+std::vector<std::unique_ptr<Borrow>> borrows;
+std::vector<std::pair<void*,Region*>> bindings;
 Task* taskFor(void* frame) {
   for (auto& task : tasks) if (task->frame.data() == frame) return task.get();
   std::abort();
@@ -93,7 +102,27 @@ void* __nova_rt_v1_allocate(std::int64_t bytes, std::int32_t, const void*, std::
   void* pointer=std::calloc(static_cast<std::size_t>(std::max<std::int64_t>(1,bytes)),1);
   if(!pointer)std::abort(); heaps.push_back(pointer); return pointer;
 }
-void __nova_rt_v1_borrow_validate(void* pointer, void* owner, std::int32_t) { if(!pointer||!owner) std::abort(); }
+void* __nova_rt_v1_region_enter(void*) {
+  auto region=std::make_unique<Region>();auto* pointer=region.get();regions.push_back(std::move(region));return pointer;
+}
+void __nova_rt_v1_region_bind(void* region,void* slot) {
+  bindings.erase(std::remove_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.first==slot;}),bindings.end());
+  bindings.push_back({slot,static_cast<Region*>(region)});
+}
+void __nova_rt_v1_region_leave(void* region) {if(region)static_cast<Region*>(region)->active=false;}
+Borrow* __nova_rt_v1_borrow_create(void* address,void* owner,std::int32_t,void* region,std::int32_t size,std::int32_t flags,std::int32_t,Borrow* parent) {
+  auto cell=std::make_unique<Borrow>();cell->address=address;cell->owner=owner;cell->region=region;cell->parent=parent;
+  if(parent)cell->region=nullptr;
+  else for(const auto& binding:bindings)if(binding.first==owner)cell->region=binding.second;
+  if(size){cell->copy.resize(static_cast<std::size_t>(size));std::memcpy(cell->copy.data(),address,static_cast<std::size_t>(size));cell->address=cell->copy.data();if(flags==2)cell->region=nullptr;}
+  auto* pointer=cell.get();borrows.push_back(std::move(cell));return pointer;
+}
+void* __nova_rt_v1_borrow_address(Borrow* cell,String file,std::int32_t line,std::int32_t,std::int32_t,std::int32_t) {
+  for(auto* value=cell;value;value=value->parent)if(value->region&&!static_cast<Region*>(value->region)->active){
+    const char* message="NOVA-R-DANGLING-REFERENCE";__nova_trap(2005,&file,line,{message,static_cast<std::int64_t>(std::strlen(message))});
+  }
+  return cell->address;
+}
 Task* __nova_rt_v1_task_create(void(*resume)(void*),std::int64_t size,std::int64_t result,std::int32_t,std::int32_t generator,const void*,std::int32_t) {
   auto task=std::make_unique<Task>(); task->resume=resume; task->frame.resize(static_cast<std::size_t>(size));
   task->result=static_cast<std::size_t>(result); task->generator=generator!=0; auto* pointer=task.get(); tasks.push_back(std::move(task)); return pointer;
@@ -148,7 +177,7 @@ std::int32_t nvc_test_run(Task* task) {
   }
   if(!task->done)std::abort();
   std::int32_t result; std::memcpy(&result,task->frame.data()+task->result,4);
-  for(void* pointer:heaps)std::free(pointer); heaps.clear(); scopes.clear(); tasks.clear(); ready.clear();
+  for(void* pointer:heaps)std::free(pointer); heaps.clear(); scopes.clear(); tasks.clear(); ready.clear();borrows.clear();regions.clear();bindings.clear();
   return result;
 }
 std::int32_t __nova_rt_v1_run_main(Task* task) { return nvc_test_run(task); }
