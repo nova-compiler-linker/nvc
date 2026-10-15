@@ -8,6 +8,7 @@
 #include "nvc/middle/CFGOptimization.h"
 #include "nvc/middle/CallGraph.h"
 #include "nvc/middle/Interprocedural.h"
+#include "nvc/middle/GlobalOptimization.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -34,7 +35,7 @@ const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
       "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops", "loop-simplify", "loop-rotate",
-      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline", "tailcallelim"};
+      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline", "tailcallelim", "globalopt"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -58,6 +59,9 @@ PipelineResult PassManager::run(ir::Module& module) const {
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "globalopt") {
+      const auto before = module.globals().size(); execution.changed_symbols = optimizeGlobals(module);
+      execution.removed_globals = before - module.globals().size(); execution.changed = execution.changed_symbols != 0;
     } else if (name == "tailcallelim") {
       for (const auto& function : module.functions()) {
         execution.changed_loops += eliminateTailRecursion(*function); analyses.invalidate(*function, false);
@@ -70,8 +74,8 @@ PipelineResult PassManager::run(ir::Module& module) const {
       execution.rewritten_instructions = propagateInterproceduralConstants(module, analyses, module_analyses);
       execution.changed = execution.rewritten_instructions != 0;
     } else if (name == "function-attrs") {
-      execution.rewritten_instructions = inferFunctionAttributes(module, module_analyses);
-      execution.changed = execution.rewritten_instructions != 0;
+      execution.changed_symbols = inferFunctionAttributes(module, module_analyses);
+      execution.changed = execution.changed_symbols != 0;
     } else if (name == "basiccg") {
       module_analyses.callGraph();
     } else if (name == "reassociate") {
@@ -141,9 +145,11 @@ PipelineResult PassManager::run(ir::Module& module) const {
         if (!function->isDeclaration()) analyses.dominatorTree(*function);
     } else if (name == "globaldce" || name == "strip-dead-prototypes") {
       analyses.clear();
+      const auto globals_before = module.globals().size();
       execution.removed_functions = name == "globaldce" ? eliminateGlobalDeadCode(module)
                                                        : stripDeadPrototypes(module);
-      execution.changed = execution.removed_functions != 0;
+      execution.removed_globals = globals_before - module.globals().size();
+      execution.changed = execution.removed_functions != 0 || execution.removed_globals != 0;
     } else if (name == "dce" || name == "adce") {
       for (const auto& function : module.functions())
         execution.removed_instructions += name == "dce" ? eliminateDeadCode(*function)

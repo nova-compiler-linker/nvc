@@ -84,6 +84,10 @@ std::size_t eliminateGlobalDeadCode(Module& module) {
   for (const auto& function : module.functions())
     if (!live.count(function.get())) removed.push_back(function.get());
   module.eraseFunctions(removed);
+  std::vector<GlobalVariable*> globals;
+  for (const auto& global : module.globals())
+    if (global->linkage() == Linkage::Internal && global->uses().empty()) globals.push_back(global.get());
+  module.eraseGlobals(globals);
   return removed.size();
 }
 std::size_t stripDeadPrototypes(Module& module) {

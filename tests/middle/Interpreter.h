@@ -20,6 +20,9 @@ inline std::uint64_t execute(const Function& function, const std::vector<std::ui
   using Location = std::pair<const Value*, std::vector<unsigned>>;
   std::map<const Value*, Location> addresses;
   std::map<const Value*, std::map<std::vector<unsigned>, std::uint64_t>> memory;
+  for (const auto& global : function.module().globals()) {
+    addresses[global.get()] = {global.get(), {}}; memory[global.get()][{}] = global->initializerBits();
+  }
   auto mask = [](const Type& type) {
     require(type.isInteger());
     return type.bits() == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << type.bits()) - 1;

@@ -761,6 +761,31 @@ void tailRecursionStateAndEffects() {
   }
   CHECK(!run(f.module, "tailcallelim").changed);
 }
+void globaloptReadonlyAndPublicIdentity() {
+  Fixture f;
+  auto& value = f.module.addGlobal("value", f.i32, 42, false, Linkage::Internal);
+  auto& public_value = f.module.addGlobal("public_value", f.i32, 7);
+  auto& fn = f.module.addFunction("globals", f.i32, {}); Builder b(fn.addBlock());
+  b.store(f.number(42), value); auto& a = b.load(f.i32, value); auto& c = b.load(f.i32, public_value); b.ret(b.add(a, c));
+  CHECK(execute(fn, {}) == 49 && print(f.module).find("internal global i32 42") != std::string::npos);
+  CHECK(run(f.module, "globalopt").changed && execute(fn, {}) == 49);
+  CHECK(f.module.globals().size() == 1 && count(fn, Opcode::Load) == 1 && count(fn, Opcode::Store) == 0);
+  CHECK(!run(f.module, "globalopt").changed);
+}
+void globaloptMutableEscapedAndVolatile() {
+  for (int mode = 0; mode < 3; ++mode) {
+    Fixture f;
+    auto& global = f.module.addGlobal("keep", f.i32, 42, false, Linkage::Internal);
+    auto& effect = f.module.addFunction("effect", f.context.voidType(), {&f.context.pointerType()}, true);
+    auto& fn = f.module.addFunction("keep_global", f.i32, {});
+    Builder b(fn.addBlock());
+    if (mode == 0) b.store(f.number(7), global);
+    if (mode == 1) b.call(effect, {&global});
+    b.ret(b.load(f.i32, global, mode == 2));
+    const auto before = print(f.module);
+    CHECK(!run(f.module, "globalopt").changed && print(f.module) == before);
+  }
+}
 } // namespace
 
 int main() {
@@ -802,7 +827,9 @@ int main() {
       {"ipsccp arguments returns and observable calls", ipsccpConstantsAndObservableCalls},
       {"ipsccp public parameters remain unknown", ipsccpPreservesPublicParameters},
       {"inline evaluation order effects and public boundary", inlinePreservesEvaluationAndPublicCalls},
-      {"tailcallelim state and observable call sequence", tailRecursionStateAndEffects}};
+      {"tailcallelim state and observable call sequence", tailRecursionStateAndEffects},
+      {"globalopt readonly storage and public identity", globaloptReadonlyAndPublicIdentity},
+      {"globalopt mutable escaped volatile preservation", globaloptMutableEscapedAndVolatile}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
