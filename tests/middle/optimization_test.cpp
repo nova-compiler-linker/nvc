@@ -805,6 +805,21 @@ void deadargelimSignatureAndEvaluation() {
   CHECK(execute(caller, {19}, handler) == 22 && calls == 1 && count(caller, Opcode::Call) == 2);
   CHECK(caller.arguments().size() == 1 && !run(f.module, "deadargelim").changed);
 }
+void constmergeAddressIdentityAndType() {
+  Fixture f;
+  auto& a = f.module.addGlobal("a", f.i32, 7, true, Linkage::Internal, true);
+  auto& c = f.module.addGlobal("c", f.i32, 7, true, Linkage::Internal, true);
+  f.module.addGlobal("identity_one", f.i32, 7, true, Linkage::Internal);
+  f.module.addGlobal("identity_two", f.i32, 7, true, Linkage::Internal);
+  f.module.addGlobal("public", f.i32, 7, true, Linkage::External, true);
+  f.module.addGlobal("wide", f.context.intType(64), 7, true, Linkage::Internal, true);
+  auto& fn = f.module.addFunction("constants", f.i32, {}); Builder b(fn.addBlock());
+  auto& left = b.load(f.i32, a); auto& right = b.load(f.i32, c); b.ret(b.add(left, right));
+  CHECK(execute(fn, {}) == 14);
+  CHECK(run(f.module, "constmerge").executions[0].removed_globals == 1);
+  CHECK(f.module.globals().size() == 5 && a.uses().size() == 2 && execute(fn, {}) == 14);
+  CHECK(!run(f.module, "constmerge").changed);
+}
 } // namespace
 
 int main() {
@@ -849,7 +864,8 @@ int main() {
       {"tailcallelim state and observable call sequence", tailRecursionStateAndEffects},
       {"globalopt readonly storage and public identity", globaloptReadonlyAndPublicIdentity},
       {"globalopt mutable escaped volatile preservation", globaloptMutableEscapedAndVolatile},
-      {"deadargelim signature and argument effects", deadargelimSignatureAndEvaluation}};
+      {"deadargelim signature and argument effects", deadargelimSignatureAndEvaluation},
+      {"constmerge preserves address identity visibility and type", constmergeAddressIdentityAndType}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

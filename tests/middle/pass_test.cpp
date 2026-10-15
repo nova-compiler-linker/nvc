@@ -328,7 +328,7 @@ void retainedRegistryAndInvalidInput() {
                                   PassManager::retainedNames().end()).size() == 36);
   CHECK(PassManager::implementedNames().size() >= 3);
   PassManager manager;
-  rejects([&] { manager.add("constmerge"); });
+  rejects([&] { manager.add("instnamer"); });
   rejects([&] { manager.add("not-a-pass"); });
   manager.add("verify");
   Fixture f;

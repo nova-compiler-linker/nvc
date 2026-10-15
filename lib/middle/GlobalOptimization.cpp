@@ -1,4 +1,5 @@
 #include "nvc/middle/GlobalOptimization.h"
+#include <map>
 
 namespace nvc::middle {
 using namespace ir;
@@ -28,5 +29,16 @@ std::size_t optimizeGlobals(Module& module) {
   }
   module.eraseGlobals(unused);
   return changed;
+}
+std::size_t mergeConstants(Module& module) {
+  std::map<const Type*, std::map<std::uint64_t, GlobalVariable*>> representatives;
+  std::vector<GlobalVariable*> removed;
+  for (const auto& global : module.globals()) {
+    if (global->linkage() != Linkage::Internal || !global->isConstant() || !global->unnamedAddress()) continue;
+    auto& representative = representatives[&global->valueType()][global->initializerBits()];
+    if (!representative) representative = global.get();
+    else { global->replaceAllUsesWith(*representative); removed.push_back(global.get()); }
+  }
+  module.eraseGlobals(removed); return removed.size();
 }
 } // namespace nvc::middle
