@@ -214,6 +214,7 @@ public:
   const std::vector<std::unique_ptr<BasicBlock>>& blocks() const noexcept { return blocks_; }
   Argument& argument(std::size_t index) const;
   BasicBlock& addBlock();
+  BasicBlock& addEntryBlock();
   // Erase a closed instruction set, including mutually recursive dead phis.
   // All users of a removed value must also belong to this set.
   void eraseInstructions(const std::vector<Instruction*>& instructions);

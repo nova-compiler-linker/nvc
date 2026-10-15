@@ -134,4 +134,33 @@ std::size_t inlineSmallFunctions(Module& module, ModuleAnalysisManager& analyses
     selected->block().erase(*selected); ++inlined;
   }
 }
+std::size_t eliminateTailRecursion(Function& function) {
+  if (function.isDeclaration() || function.linkage() != Linkage::Internal) return 0;
+  std::vector<Instruction*> tails;
+  for (const auto& block : function.blocks()) {
+    for (const auto& instruction : block->instructions())
+      if (instruction->opcode() == Opcode::Alloca) return 0;
+    const auto& body = block->instructions();
+    if (body.size() < 2 || body.back()->opcode() != Opcode::Ret) continue;
+    auto& call = *body[body.size() - 2];
+    if (call.opcode() != Opcode::Call || &call.operand(0) != &function) continue;
+    const auto& ret = *body.back();
+    if (function.returnType().isVoid() ? !call.uses().empty()
+        : (ret.operandCount() != 1 || &ret.operand(0) != &call || call.uses().size() != 1)) continue;
+    tails.push_back(&call);
+  }
+  if (tails.empty()) return 0;
+  auto& header = *function.blocks().front();
+  auto& entry = function.addEntryBlock(); Builder(entry).branch(header);
+  std::vector<Instruction*> phis;
+  for (const auto& argument : function.arguments()) phis.push_back(&header.insertPhi(argument->type()));
+  for (std::size_t i = 0; i < phis.size(); ++i) function.argument(i).replaceAllUsesWith(*phis[i]);
+  for (std::size_t i = 0; i < phis.size(); ++i) phis[i]->addIncoming(function.argument(i), entry);
+  for (auto* call : tails) {
+    auto& block = call->block();
+    for (std::size_t i = 0; i < phis.size(); ++i) phis[i]->addIncoming(call->operand(i + 1), block);
+    block.erase(*block.instructions().back()); block.erase(*call); Builder(block).branch(header);
+  }
+  return tails.size();
+}
 } // namespace nvc::middle

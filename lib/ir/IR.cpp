@@ -256,6 +256,11 @@ BasicBlock& Function::addBlock() {
   noteMutation(true);
   return *blocks_.back();
 }
+BasicBlock& Function::addEntryBlock() {
+  require(!declaration_, "cannot add an entry to a declaration");
+  auto block = std::unique_ptr<BasicBlock>(new BasicBlock(*this)); auto* result = block.get();
+  blocks_.insert(blocks_.begin(), std::move(block)); noteMutation(true); return *result;
+}
 void Function::noteMutation(bool cfg) noexcept {
   ++revision_;
   ++module_.revision_;

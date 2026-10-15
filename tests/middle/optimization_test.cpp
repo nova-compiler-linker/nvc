@@ -737,6 +737,30 @@ void inlinePreservesEvaluationAndPublicCalls() {
   CHECK(count(caller, Opcode::Call) == 3); // Argument, inlined effect, public call.
   CHECK(!run(f.module, "inline").changed);
 }
+void tailRecursionStateAndEffects() {
+  Fixture f;
+  auto& effect = f.module.addFunction("effect", f.context.voidType(), {&f.i32}, true);
+  auto& fn = f.module.addFunction("sum", f.i32, {&f.i32, &f.i32}, false, Linkage::Internal);
+  auto& entry = fn.addBlock(); auto& recurse = fn.addBlock(); auto& done = fn.addBlock();
+  Builder b(entry); auto& test = b.compare(Predicate::EQ, fn.argument(0), f.number(0)); b.conditionalBranch(test, done, recurse);
+  b.setInsertPoint(done); b.ret(fn.argument(1));
+  b.setInsertPoint(recurse); b.call(effect, {&fn.argument(0)});
+  auto& next = b.sub(fn.argument(0), f.number(1)); auto& total = b.add(fn.argument(1), fn.argument(0));
+  b.ret(b.call(fn, {&next, &total}));
+  std::vector<std::uint64_t> trace; nvc::test::CallHandler handler;
+  handler = [&](const Function& function, const std::vector<std::uint64_t>& args) -> std::uint64_t {
+    if (!function.isDeclaration()) return execute(function, args, handler);
+    trace.push_back(args.at(0)); return 0;
+  };
+  std::vector<std::uint64_t> results; std::vector<std::vector<std::uint64_t>> traces;
+  for (unsigned n = 0; n < 15; ++n) { trace.clear(); results.push_back(execute(fn, {n, 7}, handler)); traces.push_back(trace); }
+  CHECK(run(f.module, "tailcallelim").executions[0].changed_loops == 1);
+  CHECK(count(fn, Opcode::Call) == 1 && count(fn, Opcode::Phi) == 2);
+  for (unsigned n = 0; n < 15; ++n) {
+    trace.clear(); CHECK(execute(fn, {n, 7}, handler) == results[n] && trace == traces[n]);
+  }
+  CHECK(!run(f.module, "tailcallelim").changed);
+}
 } // namespace
 
 int main() {
@@ -777,7 +801,8 @@ int main() {
       {"function-attrs effects and module invalidation", functionAttributesEffectsAndInvalidation},
       {"ipsccp arguments returns and observable calls", ipsccpConstantsAndObservableCalls},
       {"ipsccp public parameters remain unknown", ipsccpPreservesPublicParameters},
-      {"inline evaluation order effects and public boundary", inlinePreservesEvaluationAndPublicCalls}};
+      {"inline evaluation order effects and public boundary", inlinePreservesEvaluationAndPublicCalls},
+      {"tailcallelim state and observable call sequence", tailRecursionStateAndEffects}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
