@@ -1,6 +1,7 @@
 #include "nvc/middle/PassManager.h"
 #include "nvc/ir/Verifier.h"
 #include "nvc/middle/Mem2Reg.h"
+#include "nvc/middle/DeadCode.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -24,7 +25,7 @@ const std::vector<std::string_view>& PassManager::retainedNames() {
   return names;
 }
 const std::vector<std::string_view>& PassManager::implementedNames() {
-  static const std::vector<std::string_view> names{"verify", "domtree", "mem2reg"};
+  static const std::vector<std::string_view> names{"verify", "domtree", "mem2reg", "dce"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -50,6 +51,10 @@ PipelineResult PassManager::run(ir::Module& module) const {
     } else if (name == "domtree") {
       for (const auto& function : module.functions())
         if (!function->isDeclaration()) analyses.dominatorTree(*function);
+    } else if (name == "dce") {
+      for (const auto& function : module.functions())
+        execution.removed_instructions += eliminateDeadCode(*function);
+      execution.changed = execution.removed_instructions != 0;
     } else if (name == "mem2reg") {
       for (const auto& function : module.functions()) {
         const auto transformed = promoteMemoryToRegister(*function, analyses);

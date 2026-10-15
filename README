@@ -7,6 +7,16 @@ Nova 编译器中端，C++17 自研，目标优先 x86-64。语言实施规范�
 - docs/middle-end/Nova-AST交接契约-单文件版.md
 - docs/middle-end/passes.md
 
+本轮实施顺序（每完成一个 Pass，先用 clang-debug 编译并运行对应测试，再继续下一项）：
+
+1. 死代码：dce → adce → globaldce → strip-dead-prototypes。
+2. 内存优化：basic-aa → memdep → dse → mem2reg 复验 → sroa（先补聚合 IR）。
+3. 支配关系：domtree 复验 → postdomtree。
+4. 循环：loops → loop-simplify → loop-rotate → scalar-evolution → da → licm → indvars → loop-unroll。
+5. 其余项：instcombine → simplifycfg → sccp → gvn → reassociate → basiccg → function-attrs → ipsccp → inline → tailcallelim → globalopt → deadargelim → constmerge → internalize → strip-dead-debug-info → instnamer。
+
+verify 在各阶段持续执行。上述是实施顺序，不是最终优化执行管线；分析依赖可在转换内部调用已有能力。需要新的 IR 能力时先补真实数据结构和测试，不注册空实现。暂不扩建报错体系，不扩充已确认的 36 项范围。
+
 当前已实现底层 IR 的类型、整数常量、使用关系、函数、基本块、phi、分支、直接调用、标量 alloca/load/store、基础校验和确定性文本输出。支持的整数宽度为 1–64 位；double/ptr 支持签名、值传递与标量存取，不含浮点运算。直接访问标量 alloca 时要求存取类型一致，尚不支持类型重解释、聚合、GEP 或原子操作。
 
 Pass 管线已注册 verify、domtree、mem2reg；其余 33 项明确拒绝执行。提供独立支配树、支配边界、分析缓存和 CFG 变更失效机制。管线在运行前及每个 Pass 后校验 IR。

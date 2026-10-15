@@ -13,6 +13,7 @@ struct PassExecution {
   bool changed = false;
   std::size_t promoted_allocas = 0;
   std::size_t inserted_phis = 0;
+  std::size_t removed_instructions = 0;
 };
 struct PipelineResult {
   bool changed = false;

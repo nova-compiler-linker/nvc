@@ -25,7 +25,8 @@ add_executable(nvc-ir-demo tools/ir_demo.cpp)
 target_link_libraries(nvc-ir-demo PRIVATE nvc_ir)
 
 add_library(nvc_middle STATIC
-  lib/middle/Dominators.cpp lib/middle/Mem2Reg.cpp lib/middle/PassManager.cpp)
+  lib/middle/Dominators.cpp lib/middle/Mem2Reg.cpp lib/middle/PassManager.cpp
+  lib/middle/DeadCode.cpp)
 target_link_libraries(nvc_middle PUBLIC nvc_ir)
 set_target_properties(nvc_middle PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)
