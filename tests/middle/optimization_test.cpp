@@ -485,6 +485,38 @@ void licmInvariantChains() {
   for (std::size_t i = 0; i < inputs.size(); ++i) CHECK(execute(fn, inputs[i]) == before[i]);
   CHECK(!run(f.module, "licm").changed);
 }
+void licmRetainsMemoryAndCalls() {
+  Fixture f;
+  auto& external = f.module.addFunction("effect", f.i32, {}, true);
+  auto& fn = f.module.addFunction("licm_effects", f.i32, {&f.i1});
+  auto& entry = fn.addBlock(); auto& loop = fn.addBlock(); auto& exit = fn.addBlock();
+  Builder b(entry); auto& slot = b.allocate(f.i32); b.store(f.number(0), slot); b.branch(loop);
+  b.setInsertPoint(loop); auto& call = b.call(external, {});
+  auto& read = b.load(f.i32, slot, true); auto& value = b.add(call, read); b.store(value, slot);
+  b.conditionalBranch(fn.argument(0), loop, exit);
+  b.setInsertPoint(exit); b.ret(value);
+  const auto before = print(f.module);
+  CHECK(!run(f.module, "licm").changed && print(f.module) == before);
+}
+void indvarsEquivalentAndDifferentRecurrences() {
+  Fixture f;
+  auto& fn = f.module.addFunction("induction", f.i32, {&f.i32});
+  auto& entry = fn.addBlock(); auto& header = fn.addBlock(); auto& body = fn.addBlock(); auto& exit = fn.addBlock();
+  Builder b(entry); b.branch(header);
+  b.setInsertPoint(header); auto& index = b.phi(f.i32); auto& duplicate = b.phi(f.i32); auto& different = b.phi(f.i32);
+  index.addIncoming(f.number(0), entry); duplicate.addIncoming(f.number(0), entry); different.addIncoming(f.number(1), entry);
+  auto& test = b.compare(Predicate::ULT, index, fn.argument(0)); b.conditionalBranch(test, body, exit);
+  b.setInsertPoint(body); auto& a = b.add(index, f.number(1));
+  auto& c = b.add(f.number(1), duplicate); auto& d = b.add(different, f.number(1)); b.branch(header);
+  index.addIncoming(a, body); duplicate.addIncoming(c, body); different.addIncoming(d, body);
+  b.setInsertPoint(exit); auto& sum = b.add(index, duplicate); b.ret(b.add(sum, different));
+  std::vector<std::uint64_t> before;
+  for (unsigned n = 0; n < 15; ++n) before.push_back(execute(fn, {n}));
+  CHECK(run(f.module, "indvars").executions[0].removed_instructions == 2);
+  CHECK(count(fn, Opcode::Phi) == 2);
+  for (unsigned n = 0; n < 15; ++n) CHECK(execute(fn, {n}) == before[n]);
+  CHECK(!run(f.module, "indvars").changed);
+}
 } // namespace
 
 int main() {
@@ -512,7 +544,9 @@ int main() {
       {"loop-rotate zero trip state and exits", loopRotateZeroTripAndState},
       {"scalar-evolution recurrence and wrapping bounds", scalarEvolutionRecurrencesAndBounds},
       {"da memory directions and loop carrying", dependenceDirectionsAndLoopCarrying},
-      {"licm invariant chains and zero trip", licmInvariantChains}};
+      {"licm invariant chains and zero trip", licmInvariantChains},
+      {"licm memory and call barriers", licmRetainsMemoryAndCalls},
+      {"indvars equivalent and distinct recurrences", indvarsEquivalentAndDifferentRecurrences}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

@@ -1,4 +1,6 @@
 #include "nvc/middle/LoopOptimization.h"
+#include "nvc/middle/ScalarEvolution.h"
+#include "nvc/middle/DeadCode.h"
 
 #include <algorithm>
 #include <set>
@@ -228,6 +230,34 @@ std::size_t hoistLoopInvariants(Function& function, FunctionAnalysisManager& ana
   }
   analyses.invalidate(function, true);
   return hoisted;
+}
+
+std::size_t simplifyInductionVariables(Function& function, FunctionAnalysisManager& analyses) {
+  if (function.isDeclaration()) return 0;
+  const auto scalar = analyses.scalarEvolution(function);
+  const auto loops = analyses.loopInfo(function);
+  std::vector<std::pair<Instruction*, Instruction*>> duplicates;
+  for (const auto& loop : loops->loops()) {
+    std::vector<const AffineRecurrence*> representatives;
+    for (const auto& instruction : loop.header->instructions()) {
+      if (instruction->opcode() != Opcode::Phi) break;
+      const auto* recurrence = scalar->recurrence(*instruction);
+      if (!recurrence) continue;
+      Instruction* representative = nullptr;
+      for (const auto* previous : representatives)
+        if (previous->start == recurrence->start && previous->step_bits == recurrence->step_bits &&
+            &previous->phi->type() == &recurrence->phi->type())
+          representative = const_cast<Instruction*>(previous->phi);
+      if (representative) duplicates.push_back({instruction.get(), representative});
+      else representatives.push_back(recurrence);
+    }
+  }
+  std::vector<Instruction*> removed;
+  for (const auto& pair : duplicates) { pair.first->replaceAllUsesWith(*pair.second); removed.push_back(pair.first); }
+  function.eraseInstructions(removed);
+  const auto dead_updates = removed.empty() ? 0 : eliminateDeadCode(function);
+  analyses.invalidate(function, true);
+  return duplicates.size() + dead_updates;
 }
 
 } // namespace nvc::middle
