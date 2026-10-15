@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -16,6 +17,18 @@ class Function;
 class BasicBlock;
 class Instruction;
 class Use;
+using DebugId = std::uint64_t;
+enum class DebugRecordKind { CompileUnit, Subprogram, Variable, Type };
+struct DebugRecord {
+  DebugId id;
+  DebugRecordKind kind;
+  std::string name;
+  std::vector<DebugId> references;
+};
+struct SourceLocation {
+  std::string file;
+  unsigned line = 0, column = 0;
+};
 
 enum class TypeKind { Void, Integer, Double, Pointer, Label, Array, Structure };
 
@@ -139,6 +152,10 @@ public:
   bool isVolatile() const noexcept { return volatile_; }
   // Constant, zero-base aggregate GEP subset; null means malformed or not GEP.
   const Type* indexedType() const noexcept;
+  const std::optional<SourceLocation>& sourceLocation() const noexcept { return source_location_; }
+  void setSourceLocation(SourceLocation location);
+  const std::vector<DebugId>& debugReferences() const noexcept { return debug_references_; }
+  void setDebugReferences(std::vector<DebugId> references);
   BasicBlock& block() const noexcept { return block_; }
   bool isTerminator() const noexcept;
   std::size_t operandCount() const noexcept { return operands_.size(); }
@@ -160,12 +177,15 @@ private:
               const Type* memory_type = nullptr, bool is_volatile = false);
   void appendOperand(Value& value);
   void dropReferences() noexcept;
+  void copySourceMetadata(const Instruction& source);
   Opcode opcode_;
   Predicate predicate_;
   BasicBlock& block_;
   const Type* memory_type_;
   bool volatile_;
   std::vector<std::unique_ptr<Use>> operands_;
+  std::optional<SourceLocation> source_location_;
+  std::vector<DebugId> debug_references_;
 };
 
 class BasicBlock final : public Value {
@@ -231,6 +251,8 @@ public:
   FunctionAttributes attributes() const noexcept;
   bool setLinkage(Linkage linkage);
   bool setInferredAttributes(FunctionAttributes attributes) noexcept;
+  std::optional<DebugId> debugInfo() const noexcept { return debug_info_; }
+  void setDebugInfo(DebugId id);
   std::uint64_t revision() const noexcept { return revision_; }
   std::uint64_t cfgRevision() const noexcept { return cfg_revision_; }
   const std::vector<std::unique_ptr<Argument>>& arguments() const noexcept {
@@ -250,6 +272,7 @@ private:
   friend class Module;
   friend class Use;
   friend class BasicBlock;
+  friend class Instruction;
   void noteMutation(bool cfg) noexcept;
   Function(Module& module, std::string name, const Type& result,
            const std::vector<const Type*>& parameters, bool declaration, Linkage linkage);
@@ -259,6 +282,7 @@ private:
   bool declaration_;
   Linkage linkage_;
   FunctionAttributes attributes_;
+  std::optional<DebugId> debug_info_;
   std::uint64_t attributes_revision_ = static_cast<std::uint64_t>(-1);
   std::uint64_t revision_ = 0;
   std::uint64_t cfg_revision_ = 0;
@@ -288,6 +312,13 @@ public:
                             bool constant = false, Linkage linkage = Linkage::External,
                             bool unnamed_address = false);
   void eraseGlobals(const std::vector<GlobalVariable*>& globals);
+  DebugId addDebugRecord(DebugRecordKind kind, std::string name, std::vector<DebugId> references = {});
+  const DebugRecord& debugRecord(DebugId id) const;
+  const std::vector<DebugRecord>& debugRecords() const noexcept { return debug_records_; }
+  const std::vector<DebugId>& debugRoots() const noexcept { return debug_roots_; }
+  void setDebugReferences(DebugId id, std::vector<DebugId> references);
+  void addDebugRoot(DebugId id);
+  void eraseDebugRecords(const std::vector<DebugId>& records);
   Function& addFunction(std::string name, const Type& result,
                         const std::vector<const Type*>& parameters,
                         bool declaration = false, Linkage linkage = Linkage::External);
@@ -303,6 +334,9 @@ private:
   std::vector<std::unique_ptr<Function>> functions_;
   std::vector<std::unique_ptr<GlobalVariable>> globals_;
   std::uint64_t revision_ = 0;
+  DebugId next_debug_id_ = 1;
+  std::vector<DebugRecord> debug_records_;
+  std::vector<DebugId> debug_roots_;
 };
 
 class Builder final {

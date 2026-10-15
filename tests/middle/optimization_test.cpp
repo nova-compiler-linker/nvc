@@ -837,6 +837,23 @@ void internalizeRequiresExplicitExports() {
   CHECK(helper.linkage() == Linkage::Internal && !accepted.run(f.module).changed);
   CHECK(run(f.module, "globaldce").changed && f.module.functions().size() == 1 && f.module.globals().size() == 1);
 }
+void stripDeadDebugCyclesPreservesSource() {
+  Fixture f;
+  const auto live_type = f.module.addDebugRecord(DebugRecordKind::Type, "i32");
+  const auto unit = f.module.addDebugRecord(DebugRecordKind::CompileUnit, "test.nova"); f.module.addDebugRoot(unit);
+  const auto subprogram = f.module.addDebugRecord(DebugRecordKind::Subprogram, "entry", {live_type});
+  const auto variable = f.module.addDebugRecord(DebugRecordKind::Variable, "x", {live_type});
+  const auto dead_a = f.module.addDebugRecord(DebugRecordKind::Type, "dead_a");
+  const auto dead_c = f.module.addDebugRecord(DebugRecordKind::Type, "dead_c", {dead_a});
+  f.module.setDebugReferences(dead_a, {dead_c});
+  auto& fn = f.module.addFunction("entry", f.i32, {}); fn.setDebugInfo(subprogram);
+  Builder b(fn.addBlock()); auto& value = b.add(f.number(1), f.number(2));
+  value.setDebugReferences({variable}); value.setSourceLocation({"test.nova", 9, 7}); b.ret(value);
+  CHECK(run(f.module, "strip-dead-debug-info").executions[0].changed_symbols == 2);
+  CHECK(f.module.debugRecords().size() == 4 && value.sourceLocation()->line == 9);
+  CHECK(value.debugReferences().at(0) == variable && execute(fn, {}) == 3);
+  CHECK(!run(f.module, "strip-dead-debug-info").changed);
+}
 } // namespace
 
 int main() {
@@ -883,7 +900,8 @@ int main() {
       {"globalopt mutable escaped volatile preservation", globaloptMutableEscapedAndVolatile},
       {"deadargelim signature and argument effects", deadargelimSignatureAndEvaluation},
       {"constmerge preserves address identity visibility and type", constmergeAddressIdentityAndType},
-      {"internalize explicit exports and globaldce integration", internalizeRequiresExplicitExports}};
+      {"internalize explicit exports and globaldce integration", internalizeRequiresExplicitExports},
+      {"strip-dead-debug-info cycles and diagnostic source", stripDeadDebugCyclesPreservesSource}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

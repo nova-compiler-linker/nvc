@@ -134,6 +134,20 @@ void Instruction::appendOperand(Value& value) {
   operands_.push_back(std::unique_ptr<Use>(new Use(*this, value)));
 }
 void Instruction::dropReferences() noexcept { operands_.clear(); }
+void Instruction::setSourceLocation(SourceLocation location) {
+  require(!location.file.empty() && location.line != 0, "source location needs file and line");
+  source_location_ = std::move(location); block_.function().noteMutation(false);
+}
+void Instruction::setDebugReferences(std::vector<DebugId> references) {
+  auto& module = block_.function().module();
+  for (auto id : references) module.debugRecord(id);
+  debug_references_ = std::move(references); block_.function().noteMutation(false);
+}
+void Instruction::copySourceMetadata(const Instruction& source) {
+  require(source.debug_references_.empty() || &source.block().function().module() == &block_.function().module(),
+          "debug records belong to another module");
+  source_location_ = source.source_location_; debug_references_ = source.debug_references_;
+}
 const Type* Instruction::indexedType() const noexcept {
   if (opcode_ != Opcode::GEP || !memory_type_ || !memory_type_->isStorable() ||
       operandCount() < 2 || operand(0).type().kind() != TypeKind::Pointer) return nullptr;
@@ -236,6 +250,7 @@ Instruction& BasicBlock::cloneBefore(Instruction& position, const Instruction& s
   require(operands.size() == source.operandCount(), "cloned operand count mismatch");
   auto instruction = std::unique_ptr<Instruction>(new Instruction(source.type(), source.opcode(),
       *this, operands, source.predicate(), source.memoryType(), source.isVolatile()));
+  instruction->copySourceMetadata(source);
   auto* result = instruction.get();
   auto found = std::find_if(instructions_.begin(), instructions_.end(), [&](const auto& item) { return item.get() == &position; });
   require(found != instructions_.end(), "clone position is not in block");
@@ -303,6 +318,10 @@ bool Function::setInferredAttributes(FunctionAttributes attributes) noexcept {
   const bool changed = old.memory != attributes.memory || old.no_recurse != attributes.no_recurse;
   attributes_ = attributes; attributes_revision_ = module_.revision();
   return changed;
+}
+void Function::setDebugInfo(DebugId id) {
+  require(module_.debugRecord(id).kind == DebugRecordKind::Subprogram, "function requires subprogram debug record");
+  debug_info_ = id; noteMutation(false);
 }
 void Function::eraseInstructions(const std::vector<Instruction*>& instructions) {
   const std::set<Instruction*> removed(instructions.begin(), instructions.end());
@@ -407,6 +426,42 @@ void Module::eraseGlobals(const std::vector<GlobalVariable*>& globals) {
   globals_.erase(std::remove_if(globals_.begin(), globals_.end(),
                                [&](const auto& item) { return removed.count(item.get()) != 0; }), globals_.end());
   if (!globals.empty()) ++revision_;
+}
+const DebugRecord& Module::debugRecord(DebugId id) const {
+  auto found = std::find_if(debug_records_.begin(), debug_records_.end(), [&](const auto& record) { return record.id == id; });
+  if (found == debug_records_.end()) throw std::invalid_argument("unknown debug record");
+  return *found;
+}
+DebugId Module::addDebugRecord(DebugRecordKind kind, std::string name, std::vector<DebugId> references) {
+  for (auto id : references) debugRecord(id);
+  const auto id = next_debug_id_++;
+  debug_records_.push_back({id, kind, std::move(name), std::move(references)}); ++revision_; return id;
+}
+void Module::setDebugReferences(DebugId id, std::vector<DebugId> references) {
+  debugRecord(id); for (auto reference : references) debugRecord(reference);
+  for (auto& record : debug_records_) if (record.id == id) { record.references = std::move(references); break; }
+  ++revision_;
+}
+void Module::addDebugRoot(DebugId id) {
+  debugRecord(id);
+  if (std::find(debug_roots_.begin(), debug_roots_.end(), id) == debug_roots_.end()) { debug_roots_.push_back(id); ++revision_; }
+}
+void Module::eraseDebugRecords(const std::vector<DebugId>& records) {
+  const std::set<DebugId> removed(records.begin(), records.end());
+  for (auto id : removed) debugRecord(id);
+  auto retained = [&](DebugId id) { require(!removed.count(id), "debug record has a live reference"); };
+  for (auto id : debug_roots_) retained(id);
+  for (const auto& function : functions_) {
+    if (function->debugInfo()) retained(*function->debugInfo());
+    for (const auto& block : function->blocks())
+      for (const auto& instruction : block->instructions())
+        for (auto id : instruction->debugReferences()) retained(id);
+  }
+  for (const auto& record : debug_records_)
+    if (!removed.count(record.id)) for (auto id : record.references) retained(id);
+  debug_records_.erase(std::remove_if(debug_records_.begin(), debug_records_.end(),
+                                     [&](const auto& record) { return removed.count(record.id) != 0; }), debug_records_.end());
+  if (!records.empty()) ++revision_;
 }
 void Module::eraseFunctions(const std::vector<Function*>& functions) {
   const std::set<Function*> removed(functions.begin(), functions.end());
@@ -547,7 +602,8 @@ Instruction& Builder::unreachable() {
 Instruction& Builder::clone(const Instruction& source, const std::vector<Value*>& operands) {
   require(!source.isTerminator() && source.opcode() != Opcode::Phi, "cannot clone phi or terminator here");
   require(operands.size() == source.operandCount(), "cloned operand count mismatch");
-  return emit(source.type(), source.opcode(), operands, source.predicate(), source.memoryType(), source.isVolatile());
+  auto& instruction = emit(source.type(), source.opcode(), operands, source.predicate(), source.memoryType(), source.isVolatile());
+  instruction.copySourceMetadata(source); return instruction;
 }
 
 } // namespace nvc::ir
