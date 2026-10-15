@@ -1,12 +1,14 @@
 # Nova 前端—中端 AST 交接契约
 
-**版本：v1，第二轮评审稿。状态：接口设计，尚未联合冻结。**
+> 实施基线：语言规则只取自 `docs/spec/`。发生冲突时，以该目录《Nova语言规范-合并版.md》的第 2、3、4 章内容为准，当前版本为 **2.0（2026-10-15 终版）**。本文是派生的接口设计，不覆盖规范，也不将规范中引用的仓库外旧文件重新引入为依据。
+
+**版本：v1，第三轮评审稿（已按规范 2.0 修订）。状态：接口设计，尚未联合冻结。**
 
 本文是完整、独立的交接设计文件：职责、节点、字段、语义约束、C++ 数据结构、样例、校验与未决问题均在本文件内。阅读或实现接口不需要打开其他设计文件。附录中的 C++ 代码是本稿的数据结构定义；正文是字段和组合合法性的约束，二者共同构成契约。
 
-本稿替代先前分开的 `ast-contract.md` 与 `typed-ast-v1.hpp` 作为后续评审基线；旧文件暂保留追溯，不是另一套并行接口。当前尚无正式发布版本，不能将“v1”解释为双方已签字冻结。
+AST 交接设计只维护本文一份；重复的架构稿、简版契约与独立头文件已移除。当前尚无正式发布版本，不能将“v1”解释为双方已签字冻结。后续重新设计中端架构时，仍需遵守语言规范与双方最终确认的输入输出边界。
 
-项目约束：项目为 C++；中端自行实现，不引入或链接 LLVM 源码；IR 尽量遵循 LLVM IR；中端承担 Nova 语义 lowering；语言设计以《Nova语言规范-合并版.md》为基线。本文仅设计前中端边界，不实现前端、后端或运行时。
+项目约束：项目为 C++；中端自行实现，不引入或链接 LLVM 源码；IR 尽量遵循 LLVM IR；中端承担 Nova 语义 lowering。本文仅修订前中端交接设计，不实现前端、后端或运行时。
 
 ## 阅读导航
 
@@ -77,6 +79,47 @@
 ### 1.4 交接成功的定义
 
 类型、符号、转换和权限信息已经足够，使中端无需查原始名字或猜测语言语义就能 lowering；当前功能配置支持全部使用特性；没有未裁决的语义问题影响该交接包。
+
+### 1.5 本次修订的规范对照
+
+下列小节号均指 `docs/spec/Nova语言规范-合并版.md` 内部编号，不是语言章节编号。该文件合并了语言第 2、3、4 章。
+
+| 规范条款 | 交接规则 |
+|---|---|
+| §3.3、§3.6、§4.4，S-31 | char 值域 0–255，源码字符字面量仍限 ASCII；char 可按无符号字节直接比较，算术前须显式转 int |
+| §3.5、§9.1，S-35/S-41 | 定长数组、已知元素省长度形参、全省略数组形参分开表示；禁数组元素再次为数组 |
+| §4.10，S-38 | 字符串视图可索引和再次切片；显式引用绑定及 let 推导引用均合法 |
+| §3.3，S-48 | none 字面量仅在 return none 或块尾表达式；不是任意位置的普通表达式语句 |
+| §5.3，S-34 | 含关系、相等或逻辑运算符的模式标记 PredicatePattern；其余值模式按相等匹配 |
+| §8.1、§12.2–§12.3，S-32/S-44 | 普通/异步函数统一推导结果，生成器元素类型必须显式；yield 只作为跳转类语句 |
+| §3.6、§8.2，S-33/S-36 | let、赋值、实参和 return 保留允许的提升与类上转；重载按确定顺序解析 |
+| §11.5，S-42/S-47 | uni::exit 为明确原语，进程退出码取二补数低 8 位 |
+
+第 1 章与上述规则冲突的回绕、默认零值、禁止重载、禁用异步、ASCII 字符串、可写字符串下标等描述均不采用。未冲突的符合性、诊断和工具义务继续有效。规范疑点、运行时接口未定和当前实现尚不支持必须分开记录，不能把已定语言功能重新标成语言未定。
+
+### 1.6 第 5、6 章核对与适用边界
+
+本次同时核对 `docs/spec/Nova 语言第五章标准库规范草稿.md` 与 `docs/spec/第六章.md`。前者包含正式措辞、补全稿和候选扩展等不同状态；后者按“第几页”组织，含文法讲解和资料性索引。两者都属于本地规范资料，但不覆盖第 2、3、4 章，文档中的追加/改写建议也不是本次编辑指令。
+
+第五章内部的“第 3、4、6 章”是该标准库文档自己的编号，不享有语言第 2、3、4 章的冲突优先级。
+
+| 第 5、6 章条目 | 冲突或补充 | 本契约采用方式 |
+|---|---|---|
+| 第五章 §1.1：核心只定义语法，全部运行语义由库定义 | 与合并版整数、引用、对象和 async 语义冲突 | 语言语义仍由合并版确定，中端生成必要检查，不推给未约定的库实现 |
+| 第五章 §2.2/§3.2：整数回绕、位运算、char 截低 8 位、bool(int) | 与合并版 §1.6、§3.3、§3.6 冲突 | 溢出/窄化范围失败 trap，不增加位运算或 bool 数值转换 |
+| 第五章 §2.6/§3.3/§7–8：无隐式堆、数组深拷贝、内联 length 布局 | 与合并版句柄复制、动态对象、GC、16B 句柄描述冲突 | 不采用这些布局和拷贝规则；AST 只保留语义类型与句柄语义 |
+| 第五章 §3.4/§7.2：ASCII、索引返回字符副本、切片栈复制 | 与 UTF-8、只读元素引用和视图冲突 | 采用合并版 §3.5、§4.10；Read 与索引位置分开 |
+| 第五章 §3.3：range 返回可存储生成器且带默认参数 | 与合并版 range 非一等构造冲突 | 规范化 ForRangeStmt，不增加 RangeGenerator 类型/默认参数机制 |
+| 第五章 §3.3/§6：所有退出包括 trap 前 close、取消 Future、async 白名单 | 与合并版 §12–13 的无取消、结构化等待、trap 无清理及原生阻塞规则冲突 | 不加取消状态、通用 close 清理或额外调用白名单；保留 Task/Stream 模型 |
+| 第五章 §2.9：$ 开头名字保留 | 与合并版 §1.4 的普通标识符规则冲突 | $x 等名字合法，前端按合并版绑定 |
+| 第五章 §3.6/§4–5：I/O、数学、解析函数契约 | 不冲突且状态明确的部分可补充库接口 | 以确定签名的普通 FunctionDecl/CallExpr 交接；成功才写入的输出效果与普通 input 区分 |
+| 第五章 §8/§11：__nova_trap、退出码 134、诊断格式 | 运行时细化及部分跨文档不一致 | nova_trap 语义入口和 NOVA-E/NOVA-R 码遵循合并版；134 可作为非零退出码的实现选择，符号桥接和输出次序另记接口问题，不由 AST 硬编码 |
+| 第五章 §11–20：Slice/MutSlice、泛型、u64、FileMode 枚举、扩展模块 | 文档明示候选/建议，部分语法与封闭类型集合冲突 | 不据此新增泛型、枚举、源语言指针、可空类型或可写数组切片 AST；合法普通类/函数库实体另按已批准接口描述 |
+| 第六章第 3–8 页：ASCII-only、窄化文法、input(&x)、bool 转换 | 与合并版源字符/字面量/转换/引用文法冲突 | 引用由形参绑定，不增加取地址表达式；不用讲稿文字重写词法和转换 |
+| 第六章第 9–13 页：无匹配必终止、for 仅 range、默认零值、main 隐式 return 0、继承用 < | 与合并版控制流、初始化、入口、继承规则冲突 | 无 else 的语句 match 可无操作结束；for 支持规定序列；main 仍需合法返回；继承使用 <- 和单继承访问规则 |
+| 第六章第 16 页：资料性汇总与实现参数/容量索引 | 可作为查阅与符合性清单 | 不用转录/汇总文法覆盖合并版正文；实现参数、容量限制不伪装成 AST 语义类型 |
+
+仅第五章或第六章之间、或它们与第 1 章之间存在矛盾而第 2–4 章未裁决时，记录待核对接口，不自行创造新的全局优先顺序；不影响当前修订中已有明确依据的节点规则。
 
 ## 2. 总体结构、ID、所有权与版本
 
@@ -162,7 +205,8 @@ task_owner 只允许指向 Block，不能指向一次调用的 FullExpression sc
 |---|---|---|
 | BuiltinType | kind | Void、Bool、Char、Int、Float、String |
 | ClassType | declaration | 指向 ClassDecl |
-| FixedArrayType | element、dimensions | 元素可存储，维度非空且各维正整数 |
+| FixedArrayType | element、dimensions | 元素可存储且不得为数组，维度非空且各维正整数 |
+| ArrayParameterType | optional element | 仅形参对象形状；有 element 表示 array[T]，无 element 表示裸 array；不表示动态数组 |
 | TaskType | function、result | function 为 Async；result 与其结果类型一致 |
 | StreamType | function、element | function 为 Generator；element 非 void |
 
@@ -173,6 +217,7 @@ task_owner 只允许指向 Block，不能指向一次调用的 FullExpression sc
 - 同一种内置类型在一个交接包中驻留一次。
 - 类类型按 ClassDecl 身份区分，不按字段结构比较。
 - 定长数组按规范元素 TypeId 和全部维度区分；`array[int|2,3]` 不等于 `array[int|6]`。
+- 省长度数组形参按 element 驻留；不同元素类型不协变，全省略形状独立驻留。它们与 FixedArrayType 不相等，只能在规范允许的实参绑定/转发位置按兼容规则匹配。
 - 类型别名展开后引用同一个规范 TypeId，TypeAliasDecl 仅保留声明与源信息。
 - Task/Stream 按生产函数和结果/元素类型驻留，是编译器内部不可书写类型。
 - 模块原生接口声明里的类类型同样需要导入的 ClassDecl 身份。
@@ -190,6 +235,9 @@ task_owner 只允许指向 Block，不能指向一次调用的 FullExpression sc
 | `x: &int` | Int | MutableAlias |
 | `x: const &int` | Int | ReadOnlyAlias |
 | `x: &int const` | Int | CallReadOnlyAlias |
+| `x: &array[int \| 4]` | FixedArrayType(Int,[4]) | MutableAlias |
+| `x: &array[int]` | ArrayParameterType(element=Int) | MutableAlias |
+| `x: &array` | ArrayParameterType(element=absent) | MutableAlias |
 
 ResultSpec.mode 为 Value、MutableBorrow 或 ReadOnlyBorrow。class/array/string 的普通句柄返回仍是 Value；显式返回别名才是 Borrow 模式，不能将二者合并。
 
@@ -199,7 +247,17 @@ ResultSpec.mode 为 Value、MutableBorrow 或 ReadOnlyBorrow。class/array/strin
 
 维度先保存 uint64_t 正整数，不说明目标能分配这么大的对象；元素总数、字节数和 length() 的 i32 可表示性应在目标与语言边界分别检查。乘积不能在宿主语言中静默溢出。
 
-裸 `&array` 目前缺少元素类型，是语言裁决问题。不得用 Void 或随意填 Int 冒充已解析类型。本文先给可确定类型的数组建立契约，未定数组接口按第 18 节拒绝正式 lowering。
+规范已确定三种形状，不能将全省略形状视为错误或未解析类型：
+
+| 形状 | 允许的操作 | 交接表达 |
+|---|---|---|
+| array[T\|dims] | 完整下标、迭代、length、身份比较、合法转发 | FixedArrayType，保留全部维度 |
+| 形参 &array[T] | 元素类型已知；下标、迭代、length、身份比较及合法转发 | ArrayParameterType(element=T)，长度/形状由实际对象携带 |
+| 形参 &array | 仅 length、转发、身份比较 | ArrayParameterType(element=absent)；禁止 Index/ForEach |
+
+省长度/全省略形状只能作为数组形参的声明类型，并允许对应形参操作产生暂态表达式类型；不能据此引入新的省长度局部数组、字段、返回值或动态数组。固定类型数组向省长度/全省略形参的匹配是参数兼容，不是类上转或元素转换。
+
+ArrayParameterType.element 若存在，不能为 Void、数组、Task 或 Stream。FixedArrayType 的 element 同样不能是任何数组形状、Void、Task 或 Stream。裸形状不能向需要已知元素的形参转发以恢复一个从未提供的元素类型；只读权限不能在转发中提升为可写。省长度形参的运行时形状携带方式属于后续中端/运行时接口设计，不由 AST 伪造静态长度。
 
 ## 5. 声明、符号及模块
 
@@ -227,9 +285,11 @@ ResultSpec.mode 为 Value、MutableBorrow 或 ReadOnlyBorrow。class/array/strin
 | binding_readonly | 普通绑定不能重新写入；对 Alias 表示别名绑定不重绑定 |
 | object_readonly | 经此声明到达的对象不可变；不等同整个程序不存在可写别名 |
 | parameter_role | Parameter 时为 User 或 Self；其他 storage 固定 User |
-| initializer | 普通值初始化是 Value；别名初始化是 BindReference 的 Borrow；允许无初始化的本地槽位 |
+| initializer | 普通值初始化是 Value；别名初始化是合法 Borrow（BindReference、引用返回或 Slice）；允许无初始化的普通本地槽位，但别名必须初始化 |
 
 Alias 的 DeclRef 表示“被引用位置”，其写权限由别名模式决定；不能因 binding_readonly=true 禁止通过可写别名修改被引用对象。
+
+`let &v = s[0:2];` 与 `let v = s[0:2];` 在适配后都可规范为 String 类型的只读 Alias 声明，initializer 是 StringSliceExpr 的 Borrow，保留相同 owner 与生存期约束。第二种写法不是普通独立 string 副本。ReadOnlyAlias 在此表达只读视图绑定，不要求先把新视图误判为可写稳定槽位。
 
 形参 initializer 为空，不支持默认参数。循环变量 storage=Local、binding=Value、binding_readonly=true，initializer 为空，由循环节点定义每轮初值。
 
@@ -242,6 +302,7 @@ InstanceField 的声明初值可为空：值字段按语言规则由中端清零
 | parameters | 用户形参 DeclId，保持源码顺序，全部指向 Parameter |
 | self_parameter | 非静态实例方法和构造函数的合成 self；普通/静态函数为空 |
 | result | 确定结果类型及返回模式；异步为最终结果，生成器为元素类型 |
+| result_type_explicit | 是否显式写出结果/元素类型；Generator 必须 true，构造必须 false；合成默认构造也为 false |
 | execution | Sync、Async 或 Generator |
 | linkage | Internal、Exported、ImportedNova、ImportedNative |
 | builtin | 唯一的标准库原语身份或 None |
@@ -254,6 +315,8 @@ InstanceField 的声明初值可为空：值字段按语言规则由中端清零
 函数原型与定义合并为同一个 DeclId。当前 NodeHeader.span 选定义位置（无定义选主声明），额外声明位置可由前端自己的诊断系统保存。
 
 构造函数 result 为 Void/Value，不能显式借用返回。Generator 的 result.type 是元素类型，函数体 return 不带普通值。Async 的调用结果不是 result.type，而是 TaskType。
+
+省略结果类型时，Sync 和 Async 都从带值 return 统一推导；没有带值 return 才得到 Void。Generator 不能沿用这个省略规则，必须显式声明非 Void 元素类型。前端交接时 result 已经确定，中端不重新推导。
 
 方法是否可虚分派由 visibility、is_static、is_constructor 和语言规则确定。构造函数虽为 public/protected 也不占普通虚方法槽位；private、static 不参与 override。
 
@@ -279,7 +342,7 @@ Import.module 已解析到依赖模块；可见性、循环导入和别名处理
 | category | Value、Place、Borrow、Void |
 | access | 读取、写位置、变更对象三个独立权限 |
 | completion | MayComplete 或 NoNormalCompletion |
-| borrow | 对存活要求有关的来源事实；Borrow 必填，Place 按存储来源提供 |
+| borrow | 对存活要求有关的来源事实；Borrow 必填，Place 按存储来源提供；从受限视图取值产生的 Value 也保留来源，不能借取值操作丢掉生存期约束 |
 
 ### 6.2 分类
 
@@ -315,16 +378,18 @@ MayComplete 只说明存在正常完成路径，不说明一定完成。无限�
 | 节点 | 字段及结果 | 约束 |
 |---|---|---|
 | BoolLiteral | bool value；Bool/Value | true/false |
-| CharLiteral | uint8_t value；Char/Value | 按当前基线为 0..127 |
+| CharLiteral | uint8_t value；Char/Value | Written 字符字面量限 ASCII 0–127；已合法常量求值的 Synthesized 字节值可为 0–255，不能靠改 origin 放行非法源码 |
 | IntLiteral | int32_t value；Int/Value | 前端已验证范围 |
 | FloatLiteral | uint64_t binary64_bits；Float/Value | 不用十进制字符串或宿主打印结果传值 |
 | StringLiteral | utf8_bytes；String/Value | 已解码转义，允许嵌入零字节，长度取字节数 |
-| NoneLiteral | 无；Void/Void | 不能绑定普通变量、传普通实参或参与算术 |
+| NoneLiteral | 无；Void/Void | 源码仅允许 return none 或块尾表达式；return none 规范化后不再保留 NoneLiteral；不能单独形成 none;、绑定变量、传参或参与算术 |
 | ArrayLiteral | elements；确定数组类型/Value | 元素为共同目标类型的 Value，按行主序求值 |
 
 `-2147483648` 可由前端规范为一个合法负 IntLiteral；不允许先构造超范围的正 i32 字面量再寄希望于 Unary Negate 修正。
 
-ArrayLiteral 的高层表达式元素保持从左到右顺序；形状校验和必要元素转换已完成。只展平同一数组的 dimensions；若元素本身是独立数组句柄，保留对应子 ArrayLiteral，不将其误并入外层维度。动态内容字面量与基线中“字面量静态存储”的关系还需裁决，不能擅自宣布所有数组字面量共享同一可写对象。
+多维字面量在源码中采用嵌套形式，前端验证每层长度一致后，适配为同一 FixedArrayType 下按行主序展平的 elements；例如 [[1,2],[3,4]] 对应 element=Int、dimensions=[2,2]、elements=[1,2,3,4]。不能生成“元素类型又是数组”的嵌套数组句柄。元素转换及从左到右求值顺序保持不变。
+
+动态内容字面量与规范 §2.2 中“字面量静态存储”的关系仍需核对；这个问题不改变已确定的矩形形状及禁止数组元素为数组的规则。相关实现疑点见第 18.3 节。
 
 ### 7.2 DeclRefExpr
 
@@ -336,21 +401,23 @@ ArrayLiteral 的高层表达式元素保持从左到右顺序；形状校验和�
 
 字段 place 必须为相同对象类型的 Place/Borrow 且允许读取；结果为 Value。标量复制数值，class/array/string 复制句柄，不隐式深拷贝。
 
+对借用字符串视图的 Read 只取得可使用的视图句柄，结果仍保留 BorrowFact；读取不是深拷贝、owner 转移或生存期延长，不能用 Read 包一层规避逃逸检查。
+
 Read 是语义上的取值，不保证最后生成一条 load：中端可以从 SSA 环境得到值，也可以使用地址读取。全局常量读取可后续折叠。
 
 ### 7.4 ConvertExpr
 
 | kind | 输入→输出 | 允许来源 |
 |---|---|---|
-| CharToInt | Char→Int | 显式；或允许提升的赋值/实参语境 |
+| CharToInt | Char→Int，0–255 无符号值 | 显式；或允许提升的赋值/实参/return/比较语境 |
 | IntToFloat | Int→Float | 显式或隐式 |
 | FloatToInt | Float→Int | 显式，动态失败需 trap |
-| IntToChar | Int→Char | 显式，范围失败需 trap |
+| IntToChar | Int→Char | 显式，只接受 0–255，范围失败需 trap |
 | DerivedToBase | 派生 Class→基 Class | 基线允许的隐式上转 |
 
 operand 是 Value；目标类型来自外层 ExprInfo.type。origin 记录 Explicit/Implicit。float→char 组合为两个转换；同型转换消去即可，无需 Identity 节点。没有 bool 数值转换、任意类强转或显式向下转换。
 
-char 在算术与比较语境不能由适配器偷偷插入隐式提升绕过规范；前端先按语境判断合法性，再记录转换。
+char 在算术语境不能偷偷插入隐式提升绕过显式 int(c) 要求；char 与 char 可直接按无符号字节比较，char 与 int/float 比较则记录规范允许的隐式提升。前端先按语境判断合法性，再记录转换。
 
 ### 7.5 MaterializeTemporaryExpr
 
@@ -381,8 +448,8 @@ MutableAlias 要求可写稳定位置；ReadOnlyAlias 要求稳定位置；CallR
 |---|---|---|
 | Add/Subtract/Multiply/Divide | 同型 Int/Float，前端已插入混合提升 | 同型 Value |
 | Remainder | Int、Int | Int Value |
-| Less/Greater/LessEqual/GreaterEqual | 同型 Int/Float | Bool Value |
-| Equal/NotEqual | 规范允许的同型数值、bool、string、类/数组 | Bool Value |
+| Less/Greater/LessEqual/GreaterEqual | 同型 Int/Float，或两个 Char 按无符号字节比较；混合 char/int/float 已插入提升 | Bool Value |
+| Equal/NotEqual | 规范允许的同型数值、Char、Bool、String、类/数组；混合数值已提升 | Bool Value |
 | And/Or/Xor | Bool、Bool | Bool Value |
 
 两个操作数的求值顺序是左再右；And/Or 由中端短路，右侧只在需要时求值。不能在 lowering BinaryExpr 前无条件先 emit 两个子表达式。
@@ -424,11 +491,11 @@ receiver 先于所有实参求值，实参按源码顺序。callee 是已解析�
 |---|---|
 | expression | 实际 Value 或 BindReference 生成的 Borrow |
 | binding | Value / MutableAlias / ReadOnlyAlias / CallReadOnlyAlias |
-| effect | None、Read、Write、ReadWrite、InitializeOnNormalReturn |
+| effect | None、Read、Write、ReadWrite、InitializeOnNormalReturn、InitializeOnTrueReturn |
 
-普通固定实参的 binding 必须与形参一致，effect 与函数语义摘要一致或更精确的已验证调用事实一致。Value 实参的 effect 为 Read；它不承诺 callee 不通过复制的句柄修改对象。
+普通固定实参的 binding 必须与形参一致，effect 与函数语义摘要一致或更精确的已验证调用事实一致。Value 实参的 effect 为 Read；它不承诺 callee 不通过复制的句柄修改对象。类型通常完全匹配，数组形参则采用第 4.4 节兼容规则：固定数组可绑定同元素的 array[T] 或裸 array；array[T] 可按规则转发为同元素省长度形状或裸形状；裸形状不能恢复元素类型。只读权限仍须匹配。
 
-Alias 实参 expression 必须是 BindReferenceExpr，绑定模式匹配。Write 是写权限/效果说明，不自动证明未初始化变量已写；只有已认可 InitializeOnNormalReturn 才能作为前端确定性初始化的依据。
+Alias 实参 expression 通常是 BindReferenceExpr，绑定模式匹配；已存在的只读字符串视图可直接作为合法 Borrow 绑定，不能因此丢掉 owner。Write 是写权限/效果说明，不自动证明未初始化变量已写；只有已认可的初始化效果可用于确定性初始化，并分别遵守正常返回/返回 true 的路径条件。
 
 可变尾参也逐项提供 binding/effect，这解决 `input(a,b,...)` 等尾参没有固定 ParameterDecl 的问题。尾参签名与输出规则必须由受信 builtin 接口规定，前端不能任意把普通调用标成初始化原语。
 
@@ -445,7 +512,7 @@ Alias 实参 expression 必须是 BindReferenceExpr，绑定模式匹配。Write
 
 普通 receiver 是已 Read 的类对象 Value；字符串初始化原语 Format 的 receiver 可以是未初始化字符串 Place，不能提前 Read。
 
-receiver_effect 单独描述 None/Read/Write/ReadWrite/InitializeOnNormalReturn，避免把 self 塞入用户参数序号；无 receiver 时必须为 None，有 receiver 时与 FunctionSemanticSummary.receiver_effect 一致。Format 对已初始化空串与未初始化槽位的合法性由前端按基线检查；运行时处理与具体签名另定。
+receiver_effect 单独描述接收者效果，避免把 self 塞入用户参数序号；无 receiver 时必须为 None，有 receiver 时与 FunctionSemanticSummary.receiver_effect 一致。Format 的初始化效果为 InitializeOnNormalReturn；已初始化空串与未初始化槽位的合法性由前端按基线检查。若未来批准的成员接口使用 InitializeOnTrueReturn，也必须返回 Bool 并按相同条件路径规则处理；不能据此改写 Format 的语义。
 
 ### 9.5 返回类别
 
@@ -453,9 +520,23 @@ Sync + ResultMode.Value：普通结果为 Value，void 则为 Void。Sync + Borr
 
 普通对象句柄返回不能误标为显式引用返回；返回句柄不需要让局部句柄槽位活到调用者使用完。
 
-### 9.6 原生调用
+### 9.6 uni::exit
+
+uni::exit(code: int) 对应 BuiltinOperation.ProcessExit：一个 Int/Value 实参、无 receiver、无 task_owner、结果 Void 且 NoNormalCompletion。中端按语言规则取二补数低 8 位结束进程（例如 -1→255），不能当作普通可返回函数，也不执行结构化退出等待。具体运行时符号不由前端指定。
+
+### 9.7 原生调用
 
 ImportedNative 声明提供相同语义类型和参数约定，但不能 async。原生 ABI 的具体签名映射由中端 ABI 层另定。不能凭“const 参数”推断原生函数无副作用、无分配、不阻塞或不 trap。
+
+### 9.8 标准库普通函数与条件输出
+
+math::sqrt、str::parse_int 等具有确定且不冲突签名的库函数使用普通 FunctionDecl 和 Direct Call，不必为每个库函数增加 AST opcode。其前置条件、可恢复返回值、副作用与来源摘要由批准的库接口提供；例如 sqrt 的定义域契约不能因为函数“看似纯”而丢掉可能的 trap，解析失败的 bool/哨兵值不能自动变成 trap。
+
+第五章 §3.6 中 input_int/input_float 等 bool 成功才写入接口与合并版 uni::input 不是同一个无条件初始化原语：它们使用 ParameterEffectKind.InitializeOnTrueReturn，且 callee.result 必须是 Bool/Value。前端只有在已证明返回 true 的路径上才可认定先前未初始化的目标已写入；忽略返回值不能认定初始化成功。若目标原先已经初始化，失败路径保持原值。
+
+InitializeOnNormalReturn 仍用于明确承诺每次正常返回都初始化的 input/format 等原语。两类效果不能混用；源代码合法性仍按经过冲突裁决的具体库声明判断，不因为本文支持字段就自动批准文档全部候选接口。
+
+库的复杂度、资源效果和错误通路是库契约，并不意味着可以由 AST 直接推导 LLVM readonly/noalias/nounwind 等属性。未提供可靠分析时，中端保守保留调用及可观察顺序。运行时的 __nova_* 保留符号签名是 ABI 元记法，不给源语言额外开放 *u8、! 或其他未授权类型。
 
 ## 10. 字段、数组与字符串
 
@@ -467,23 +548,25 @@ object 是类对象句柄 Value；field 指向可访问的 InstanceField。结�
 
 ### 10.2 IndexExpr
 
-object 为 array/string 的 Value，indices 按书写顺序保存 Int Value。
+object 为数组的 Value，或 string/字符串视图的 Value/Borrow；indices 按书写顺序保存 Int Value。
 
 - 定长数组：索引数量等于 dimensions 数量，每维单独检查，结果为元素 Place。
-- string：恰好一个索引，结果为只读 Char Place，但 UTF-8 非 ASCII 字节冲突未解决，见第 18 节。
+- ArrayParameterType(element=T)：允许下标，结果为 T Place；保留实际下标列表和实际对象的形状信息，不能擅自把多维数组改成一维线性索引。运行时形状协议由中端/运行时另定。
+- ArrayParameterType(element=absent)：禁止下标，前端必须诊断；中端入口也拒绝相应 Index。
+- string/字符串视图：恰好一个索引，按 UTF-8 字节取值，结果为只读 Char Place；值域 0–255，不再存在非 ASCII 字节无法表示的问题。
 - 所有索引在节点中保留，不提前合成字节偏移，不生成 GEP。
 
 对象先求值，再逐个求索引。中端不能用“最终线性偏移在缓冲内”替代逐维边界检查。
 
 ### 10.3 StringSliceExpr
 
-string 是 String Value，begin/end 是 Int Value，依次求值。结果为 String/只读 Borrow，记录 owner 和视图依赖，不复制缓冲区。合法范围检查由中端生成。
+string 是 String Value 或已存在的只读视图 Borrow，begin/end 是 Int Value，依次求值。结果为 String/只读 Borrow，记录 owner 和视图依赖，不复制缓冲区。合法范围为 0 ≤ begin ≤ end ≤ 当前字符串/视图字节长度，由中端生成检查。
 
-返回的是新视图的语义借用，不能偷换成对原字符串变量槽位取地址。视图描述符存储位置和跨调用返回表示仍由语言裁决及运行时接口补齐；结构可先保存相关信息，但受影响程序不能宣称完整可 lowering。
+返回的是新视图的语义借用，不能偷换成对原字符串变量槽位取地址。再次索引/切片坐标相对当前视图；新视图依赖最终 owner 及必要的中间视图来源。let 引用绑定、let 推导引用、再次索引及再次切片都是已定合法语言能力，不再标为语言未定。视图描述符、跨调用传输和根保持属于尚需设计的中端/运行时 ABI；未实现时按能力诊断处理。
 
 ### 10.4 length
 
-`length` 属性与 `length()` 按合并版视为同一操作，规范化为指向 ArrayLength/StringLength builtin 的 CallExpr，receiver 为对象 Value，结果 Int。AST 无需另设“字段名 length”。
+`length` 属性与 `length()` 按合并版视为同一操作，规范化为指向 ArrayLength/StringLength builtin 的 CallExpr，receiver 为对象 Value，字符串视图也可为 Borrow，结果 Int。ArrayLength 接受固定、省长度和裸数组三种形状；StringLength 对视图返回当前视图长度。AST 无需另设“字段名 length”。
 
 ## 11. 块、分支与 match
 
@@ -535,7 +618,7 @@ variable 是独立只读 Local 声明；iteration_scope 描述循环变量；sta
 
 ### 12.4 ForEachStmt
 
-kind 为 Array、String、StringSlice、Stream；iterable 只求值一次；variable 是元素类型只读值绑定；body 为 BlockExpr。类元素复制句柄，不复制对象。
+kind 为 Array、String、StringSlice、Stream；iterable 只求值一次；variable 是元素类型只读值绑定；body 为 BlockExpr。类元素复制句柄，不复制对象。Array 包括 FixedArrayType 和已知 element 的 ArrayParameterType，裸数组形参不可迭代。字符串/视图按字节迭代，元素为 Char，完整值域 0–255。
 
 Stream 的取下一元素操作可能暂停，必须处于异步函数体；range/array/string 的普通迭代本身不是调度切换点。
 
@@ -551,7 +634,7 @@ loop 指向当前函数内包围此节点的最近合法循环 StmtId；不允�
 
 ### 12.7 YieldStmt
 
-function 为 Generator；value 为同型元素 Value，不能是 void。yield 在源码中的值为 none，本契约按语句形式交接；暂停、保存结果、恢复点由中端生成。
+function 为 Generator；value 为同型元素 Value，不能是 void。yield 是跳转类语句，没有“可作为表达式使用的 none 结果”；不能出现在 let 初始化器、实参、操作数或块尾表达式中。暂停、保存结果、恢复点由中端生成。
 
 ## 13. 类、构造与继承
 
@@ -602,7 +685,7 @@ ProvenStatic 的 Static 指“静态证明”，不指存储一定属于静态�
 
 ### 14.3 FunctionSemanticSummary
 
-固定参数的 parameter_effects 按 parameters 的 0-based 序号列出；每个固定参数最多一项，未列项按最保守的合法效果处理，不能据此删除调用。普通实现应明确列齐。
+固定参数的 parameter_effects 按 parameters 的 0-based 序号列出；每个固定参数最多一项，未列项按最保守的合法效果处理，不能据此删除调用。普通实现应明确列齐。InitializeOnNormalReturn 和 InitializeOnTrueReturn 必须分别保留；后者只对 Bool/Value 结果的已批准接口有效，不能沿所有正常返回边传播初始化事实。
 
 returned_borrow_parameters 说明借用结果可能来自哪些 Alias 形参；返回 self 使用 may_return_self_borrow；静态和堆来源各有标志。调用点把这些来源替换成实际实参/receiver 的 BorrowFact。
 
@@ -614,7 +697,9 @@ RequiresRuntimeValidation 只在运行时契约已经提供生存期标识/验�
 
 ### 14.5 临时与 async 的交叉
 
-调用期只读临时值在异步调用立即返回任务句柄后就会失效，因此异步/生成器不能把该裸借用留到暂停后继续使用。语言需明确拒绝、复制到任务帧或延长 owner 生存期中的哪一种；该选择未冻结前受影响调用标记 PendingDecision。
+调用期只读临时值在异步调用立即返回任务句柄后会结束调用期生存期。若任务仍需要该来源，前端必须记录来源及使用范围，中端/运行时必须提供符合引用安全要求的保存或存活验证机制；不能直接把临时槽位裸地址保存到暂停帧后继续访问。
+
+这属于跨阶段生存期与任务帧协议的设计缺口，不是“async 或 &T const 尚未成为合法语言功能”。缺少协议时按明确的实现能力限制报告；若规范对某种逃逸的合法性本身不足以唯一判定，才单独登记规范疑点。
 
 ## 15. async、await 与 yield
 
@@ -628,9 +713,9 @@ Async 调用创建任务，task_owner 指最近源码词法 Block。Generator �
 
 ### 15.3 AwaitExpr
 
-task 是 TaskType Value；结果类型为 TaskType.result。结果 void 则 Category.Void，不能 let 绑定；其余为 Value。同一句柄多次 await 合法，中端不能把第二次 await 当成第二次执行任务。
+task 是 TaskType Value；结果类型为 TaskType.result。结果 void 则 Category.Void，不能 let 绑定；普通结果为 Value。同一句柄多次 await 合法，中端不能把第二次 await 当成第二次执行任务。
 
-异步返回显式引用或借用结果如何存入任务帧并对调用者保持有效尚需单独约定。本稿仅接受 Async/Generator 的 result.mode=Value，遇到借用结果标记 PendingDecision，而不是偷偷按指针传输。
+若前端依据规范确认某异步结果为显式借用，TaskType 保留生产函数身份，通过其 ResultSpec.mode 确定 Await 的 Borrow 类别，并携带调用点实例化的借用事实；不能将它默改为 Value。借用结果的任务帧保存、重复 await 和 owner 保持属于后续 ABI 设计，当前未设计不等于源语言禁止。生成器元素若具有借用语义，同样按生产函数结果模式保留来源，不在本稿擅自新增禁止条款。
 
 ### 15.4 离开块
 
@@ -654,6 +739,9 @@ task 是 TaskType Value；结果类型为 TaskType.result。结果 void 则 Cate
 | 静态字段限定访问 | 指向该字段 DeclId 的 DeclRef |
 | length 属性/方法 | 统一 builtin Call |
 | 默认构造 | Synthesized FunctionDecl，完成基类调用选择 |
+| 多维嵌套数组字面量 | 校验矩形形状后展平为一个 FixedArrayType，不产生数组元素类型 |
+| let v = string切片 / let &v = string切片 | 保留只读 Alias 与视图 Borrow/owner，不当普通 string 深拷贝 |
+| bool 成功才写入的库调用 | InitializeOnTrueReturn；前端仅在成功路径更新初始化事实 |
 
 前端不展开溢出检查、不算字节地址、不生成虚表、不将 async 变状态机、不生成 LLVM phi。
 
@@ -664,9 +752,9 @@ task 是 TaskType Value；结果类型为 TaskType.result。结果 void 则 Cate
 3. NodeId 唯一、源位置有效，scope 父链无环。
 4. 声明类型、所有者、参数、成员、函数体和模块归属一致。
 5. 求值子树无环，函数体/分支体/循环体实际为 BlockExpr；If.else_branch 额外允许嵌套 IfExpr。
-6. ExprInfo 与节点 payload 的类型、类别、权限一致。
+6. ExprInfo 与节点 payload 的类型、类别、权限一致；char 值域/源码字面量规则分开校验；ArrayParameterType 不作为普通可声明存储类型逃出形参位置。
 7. Read/Convert/Bind/Assign 的输入输出满足对应规则。
-8. 实参、receiver、调用类别、结果模式、builtin 和参数效果合法。
+8. 实参、receiver、调用类别、结果模式、builtin 和参数效果合法；条件初始化效果要求 Bool/Value 返回；Generator.result_type_explicit=true；ProcessExit 无正常完成路径。
 9. 分支结果、循环变量、return/break/continue/yield 目标正确。
 10. 借用事实完整、owner 可用、动态验证能力匹配。
 11. SemanticChecks 全真且 pending_decisions 为空，才进入正式 lowering。
@@ -680,10 +768,10 @@ task 是 TaskType Value；结果类型为 TaskType.result。结果 void 则 Cate
 | 前端源码诊断 | 未声明名字、非法重载、返回局部引用 | 前端拒绝，不交成功包 |
 | AST 契约错误 | ExprId 越界、Call 指向变量、缺 Read | 中端报告接口错误与节点/源位置 |
 | 功能尚未支持 | 当前中端未实现生成器 lowering | 报告支持范围，不归咎合法源码 |
-| 未决语义 | 裸 &array、UTF-8 字节值域 | 保留 PendingDecision，停止正式 lowering |
+| 未决规范/接口 | range 内部推进、尚未约定的任务借用 ABI | 区分 SpecificationQuestion 与 InterfaceDesign，保留来源和影响；不把已定的裸数组/char/切片重新标为语言未定 |
 | 运行时失败 | 非常量除零、数组越界 | lowering 为检查及 trap |
 
-建议接口错误使用独立 `NVC-AST-*` 编号，避免与 Nova 用户源码诊断混淆。正式编号待错误协议冻结；目前不得当成规范已有编号。
+建议接口错误使用独立 `NVC-AST-*` 编号，避免与 Nova 用户源码诊断混淆。正式编号待错误协议冻结；目前不得当成规范已有编号。源程序的 NOVA-E/NOVA-R 语义码遵循合并版，不能用第五章建议的 E1001/E2001 等表静默覆盖；对具体标准库不冲突的错误通路保留其契约。
 
 ### 16.4 不支持特性的隔离
 
@@ -800,7 +888,7 @@ values  = [Read(Index(Read(DeclRef(a)), [Read(j)])):Int,
            Read(Index(Read(DeclRef(a)), [Read(i)])):Int]
 ```
 
-示例显式写数组类型以避开裸 &array 的未决语义。每个 Index 是独立源码求值；同一索引写在两处不能只求一次。目标边界检查必须在 RHS/写回之前按规定顺序发生。
+示例使用定长数组类型。也可在规范允许的省长度形参位置写 &array[int]；裸 &array 则已明确不能索引或迭代。每个 Index 是独立源码求值；同一索引写在两处不能只求一次。目标边界检查必须在 RHS/写回之前按规定顺序发生。
 
 ### 17.6 临时字符串绑定只读调用参数
 
@@ -857,6 +945,77 @@ Block scope=B
 
 AST 中不出现状态号。中端负责任务登记、结果获取、暂停恢复以及离开 B 时仍未完成任务的等待；已经 await 完成的任务不能重复执行。
 
+### 17.9 字节值与再次切片
+
+```nova
+function byte_value() -> int {
+    let s = "é";
+    let v = s[0:2];
+    let &w = v[1:2];
+    return int(w[0]);
+}
+```
+
+```text
+Local s : String, binding=Value
+  initializer=StringLiteral UTF-8 bytes [0xC3,0xA9]
+Local v : String, binding=ReadOnlyAlias
+  initializer=StringSlice(Read(s),0,2):Borrow, owner=s-buffer
+Local w : String, binding=ReadOnlyAlias
+  initializer=StringSlice(DeclRef(v),1,2):Borrow, depends-on=v, owner=s-buffer
+Return
+  Convert CharToInt
+    Read(Index(DeclRef(w),[0])):Char
+```
+
+结果为 169。字符串中的非 ASCII 字节合法，源码 char 字面量的 ASCII 限制不适用于从字符串取得的 Char 值。v 和 w 都不产生独立缓冲区；任何转发仍保留 owner 约束。
+
+### 17.10 两种省略数组形参
+
+```nova
+function count(a: const &array) -> int {
+    return a.length();
+}
+function first(a: const &array[int]) -> int {
+    return a[0];
+}
+```
+
+```text
+count.parameter a
+  type=ArrayParameterType(element=absent), binding=ReadOnlyAlias
+  body uses ArrayLength(Read(a)):Int
+first.parameter a
+  type=ArrayParameterType(element=Int), binding=ReadOnlyAlias
+  body uses Read(Index(Read(a),[0])):Int
+```
+
+两者都是合法交接形状。若 count 的函数体改为 a[0] 或 for x in a，前端必须拒绝；不能假定裸数组的元素为 Int。first 的索引检查仍由中端生成。
+
+### 17.11 标准库成功路径初始化
+
+```nova
+function read_or_zero() -> int {
+    let n: int;
+    if input_int(n) {
+        return n;
+    }
+    return 0;
+}
+```
+
+```text
+Call input_int -> Bool/Value
+  argument = BindReference(MutableAlias, DeclRef(n))
+  binding = MutableAlias
+  effect = InitializeOnTrueReturn
+If condition = call-result
+  then = Return(Read(n))  // frontend proves successful initialization here
+Return(0)
+```
+
+本例使用第五章 §3.6 给出的已批准输入函数契约。失败路径不读取 n；如果改成忽略 bool 结果后直接 return n，前端不能据此证明 n 初始化成功。此规则不改变核心 input(n) 的 InitializeOnNormalReturn 约定。
+
 ## 18. 联合验收矩阵及未决事项
 
 ### 18.1 必须准备的联合样例
@@ -871,32 +1030,38 @@ AST 中不出现状态号。中端负责任务登记、结果获取、暂停恢�
 | 多目标赋值、重复地址 | 独立目标/右值列表 | 地址与值快照顺序正确 |
 | while/range 嵌套跳转 | 目标 loop ID 与 scope | break/continue 跳对循环 |
 | 多维数组 | 完整类型和索引 | 每维检查及布局正确 |
+| 省长度与裸数组形参 | array[T]/array 形状及合法操作分级 | 不能凭空恢复元素类型或丢掉实际形状 |
 | 构造和共享字段初值 | constructor、super、initializer_self | 字段初值只执行一次 |
 | override 与 super | 静态方法身份和 dispatch | 虚/直接调用区分 |
-| UTF-8/切片 | 未决语义显式标记 | 不默默按 ASCII 或裸槽位处理 |
+| UTF-8/切片 | 字节值域、只读 Alias 和再次切片来源完整 | 0–255 值与视图坐标正确，不复制缓冲或误取槽位地址 |
+| 条件输出库调用 | InitializeOnTrueReturn 及成功路径事实 | 失败不写、不能当普通 input 无条件初始化 |
+| uni::exit | ProcessExit、Int 参数、NoNormalCompletion | 低 8 位退出且没有隐式等待或伪返回 |
 | await/yield/离开块 | 任务、流类型与归属 | 暂停、恢复和退出等待正确 |
 
 ### 18.2 必须拒绝的非法交接包
 
-ID 越界；重复 NodeId；scope 父链成环；表达式求值环；Call 指向变量；函数体非 Block；Read 输入为 Value；mutable Bind 输入只读；非 bool 条件；分支类型不匹配；实参缺转换；Break 指向 match；引用返回缺来源；异步任务缺 task_owner；源位置超文件范围；原生 async；未认可普通函数被标为 Initialize 输出原语。
+ID 越界；重复 NodeId；scope 父链成环；表达式求值环；Call 指向变量；函数体非 Block；Read 输入为 Value；mutable Bind 输入只读；非 bool 条件；分支类型不匹配；实参缺转换；Break 指向 match；引用返回缺来源；异步任务缺 task_owner；源位置超文件范围；原生 async；未认可普通函数被标为 Initialize 输出接口；裸数组形参被索引/迭代；数组元素类型仍是数组；视图丢失 owner；NoneLiteral 作为普通 ExprStmt；Yield 作为表达式；生成器省略元素类型；条件初始化接口不是 Bool 返回。
 
 这些属于契约测试，不用合法源码绕一圈才能构造。前中端各自可以手工构建小 AST，独立开发。
 
-### 18.3 已发现且仍需共同裁决的问题
+### 18.3 规范疑点与接口待设计事项
 
-| 编号 | 问题 | 本稿处理 |
-|---|---|---|
-| O01 | 裸 &array 的元素/维度与专门化策略 | 不制造假类型；相关包不能正式 lowering |
-| O02 | UTF-8 按字节索引与 char 0..127 | 标记受影响 Index/迭代，不改变值域 |
-| O03 | string 切片返回 &string 的描述符与逃逸规则 | 保留 Slice/Borrow/owner，等待语义与 ABI 裁决 |
-| O04 | range 内部推进溢出 | 结构固定，执行策略未冻结 |
-| O05 | 数组表达式字面量与静态存储规定 | 不擅定共享/逐次分配或动态初值支持 |
-| O06 | 异步持有调用期临时借用 | 不假定同步调用结束后裸借用仍有效 |
-| O07 | async/生成器的显式引用结果 | 当前不接受，等生存期/任务 ABI 约定 |
+| 编号 | 类别 | 问题及来源 | 本稿处理 |
+|---|---|---|---|
+| P01 | InterfaceDesign | 省长度数组的实际维度及句柄传输，§3.5/§9.1 | 三种形参合法性已定；运行时形状、布局与传输协议后续设计，不再称裸数组元素类型“未解析” |
+| P02 | InterfaceDesign | String 视图描述符/跨调用 ABI，§4.10 S-38 | 绑定、再索引、再切片已定；保存 Borrow/owner，ABI 尚未实现不能反向禁止合法源码 |
+| P03 | SpecificationQuestion | range 末次内部推进超 i32 的语义，§5.4 | 保留参数和求值规则，不擅定额外 trap 或回绕 |
+| P04 | SpecificationQuestion | 表达式数组字面量与静态存储条款的关系，§1.5/§2.2/§9.1 | 不改数组句柄赋值及矩形形状，不擅定可写字面量共享与动态初始化策略 |
+| P05 | InterfaceDesign | 挂起期间参数借用/借用结果的 owner 保持，§7/§12 | 来源与结果模式不能丢失，任务帧保存及验证协议后续设计；无证明的逃逸仍按语言拒绝 |
+| P06 | SpecificationQuestion | binary64/i32 与 §3.6 中 2^24 失精文字不一致 | Convert.IntToFloat 保留；不擅改浮点为 binary32，不把矛盾文字当作自动生成失精警告的充分依据 |
+| P07 | SpecificationQuestion | 数组类型参数影响重载，但 §11.6 只用 a 编码数组 | 保留完整语义类型与 DeclId；跨模块符号冲突解决规则需在 ABI 设计中明确，不擅改签名 |
+| P08 | InterfaceDesign | 第五章保留运行时符号、trap 134 与诊断输出次序，合并版 §13/附录 C及第 1 章 | 接口层核对符号桥接与允许的实现选择；语言语义码和立即终止、无清理规则不被覆盖 |
 
-合并版 int→binary64 失精阈值的笔误不需要改变 AST：i32→binary64 可精确表示，Convert.IntToFloat 正常保留。对象句柄物理布局、GC 算法、vptr 构造切换和运行时符号等另由中端设计确定，不写成前端必须提供的字段。
+SpecificationQuestion 表示同一最高优先级规范仍不能唯一确定相关行为；InterfaceDesign 表示语义已定但具体跨阶段协议尚未设计。当前实现未支持某特性则是第三种情况，用能力诊断而不是新增 PendingDecision 伪装成规范缺陷。
 
-PendingDecision 非空表示可以评审结构，不能宣称完整语义合法。基础结构可以先按本稿实现；上表未决项不因我们写完头文件而自动消失。
+PendingDecision 只登记影响本交接包的实际问题，并附节点与具体条款；不能因为存在这张全局设计清单就把所有标量程序标为不可交付。规范已定的 char 字节值域、数组形参分级、禁止数组元素为数组、string 视图合法操作和 yield 语句形态均不再进入该表。
+
+对象句柄物理布局、GC 算法、vptr 构造切换和运行时符号等由后续中端/运行时设计确定，不写成前端必须预先计算的字段。只有具体输入确实缺少生成正确 IR 所需的协议时，才阻塞对应交接包。
 
 ## 19. 完整 C++17 数据结构
 
@@ -947,9 +1112,13 @@ enum class BuiltinKind { Void, Bool, Char, Int, Float, String };
 struct BuiltinType { BuiltinKind kind; };
 struct ClassType { DeclId declaration; };
 struct FixedArrayType { TypeId element; std::vector<std::uint64_t> dimensions; };
+struct ArrayParameterType {
+  std::optional<TypeId> element; // Present: array[T]; absent: erased array parameter.
+};
 struct TaskType { DeclId function; TypeId result; };
 struct StreamType { DeclId function; TypeId element; };
-using Type = std::variant<BuiltinType, ClassType, FixedArrayType, TaskType, StreamType>;
+using Type = std::variant<BuiltinType, ClassType, FixedArrayType,
+  ArrayParameterType, TaskType, StreamType>;
 
 enum class BindingMode { Value, MutableAlias, ReadOnlyAlias, CallReadOnlyAlias };
 enum class ResultMode { Value, MutableBorrow, ReadOnlyBorrow };
@@ -960,7 +1129,7 @@ enum class ParameterRole { User, Self };
 enum class ExecutionKind { Sync, Async, Generator };
 enum class Linkage { Internal, Exported, ImportedNova, ImportedNative };
 enum class BuiltinOperation {
-  None, Input, Print, Println, Format, ArrayLength, StringLength
+  None, Input, Print, Println, Format, ArrayLength, StringLength, ProcessExit
 };
 
 struct VariableDecl {
@@ -976,6 +1145,7 @@ struct FunctionDecl {
   std::vector<DeclId> parameters;  // User parameters, source order.
   std::optional<DeclId> self_parameter;
   ResultSpec result;              // Generator element type; async result type.
+  bool result_type_explicit;      // Required for generators; false for constructors.
   ExecutionKind execution;
   Linkage linkage;
   BuiltinOperation builtin;
@@ -1046,7 +1216,10 @@ struct MaterializeTemporaryExpr { ExprId value; ScopeId lifetime_scope; };
 struct BindReferenceExpr { ExprId place; BindingMode mode; };
 struct AssignExpr { ExprId target, value; };
 struct MultiAssignExpr { std::vector<ExprId> targets, values; };
-enum class ParameterEffectKind { None, Read, Write, ReadWrite, InitializeOnNormalReturn };
+enum class ParameterEffectKind {
+  None, Read, Write, ReadWrite,
+  InitializeOnNormalReturn, InitializeOnTrueReturn
+};
 struct CallArgument {
   ExprId expression;
   BindingMode binding;
@@ -1162,10 +1335,17 @@ struct SemanticChecks {
   bool async_usage;
 };
 enum class OpenIssue {
-  UntypedArrayParameter, Utf8ByteAsChar, StringSliceBorrow, RangeAdvanceOverflow,
-  ArrayLiteralStorage, AsyncTemporaryBorrow, AsyncBorrowResult
+  ArrayShapeProtocol, StringViewABI, RangeAdvanceOverflow, ArrayLiteralStorage,
+  AsyncBorrowLifetime, Binary64PrecisionText, ArrayOverloadMangling, RuntimeBoundary
 };
-struct PendingDecision { OpenIssue issue; NodeId node; std::string detail; };
+enum class PendingDecisionKind { SpecificationQuestion, InterfaceDesign };
+struct PendingDecision {
+  OpenIssue issue;
+  PendingDecisionKind kind;
+  NodeId node;
+  std::string spec_reference;
+  std::string detail;
+};
 struct ContractVersion { std::uint16_t major, minor; };
 struct TranslationUnit {
   ContractVersion contract_version; // This document defines 1.0.
