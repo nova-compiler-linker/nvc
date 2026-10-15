@@ -17,13 +17,13 @@ Nova 编译器中端，C++17 自研，目标优先 x86-64。语言实施规范�
 
 verify 在各阶段持续执行。上述是实施顺序，不是最终优化执行管线；分析依赖可在转换内部调用已有能力。需要新的 IR 能力时先补真实数据结构和测试，不注册空实现。暂不扩建报错体系，不扩充已确认的 36 项范围。
 
-当前已实现底层 IR 的类型、整数常量、使用关系、函数、基本块、phi、分支、直接调用、标量 alloca/load/store、基础校验和确定性文本输出。支持的整数宽度为 1–64 位；double/ptr 支持签名、值传递与标量存取，不含浮点运算。直接访问标量 alloca 时要求存取类型一致，尚不支持类型重解释、聚合、GEP 或原子操作。
+当前已实现底层 IR 的类型、整数常量、使用关系、函数可见性、基本块、phi、分支、直接调用、标量 load/store、标量/聚合 alloca、常量索引 GEP、基础校验和确定性文本输出。支持的整数宽度为 1–64 位；double/ptr 支持签名、值传递与标量存取，不含浮点运算。聚合包括非空结构体和正长度数组，GEP 仅支持零起始偏移与合法常量字段路径，不附加 inbounds；尚不支持动态索引、类型重解释、整体聚合存取或原子操作。
 
-Pass 管线已注册 verify、domtree、mem2reg、dce、adce、globaldce、strip-dead-prototypes；其余 29 项明确拒绝执行。死代码阶段 4 项均已分别完成 Debug 编译和测试。提供独立支配树、支配边界、分析缓存和 CFG 变更失效机制。管线在运行前及每个 Pass 后校验 IR。
+Pass 管线已注册 20/36 项：verify、domtree、mem2reg；死代码阶段的 dce、adce、globaldce、strip-dead-prototypes；内存阶段的 basic-aa、memdep、dse、sroa；支配关系阶段的 postdomtree；循环阶段的 loops、loop-simplify、loop-rotate、scalar-evolution、da、licm、indvars、loop-unroll。以上均已逐项 Debug 编译和测试；其余 16 项明确拒绝执行。实现边界见 docs/middle-end/passes.md，不代表复现 LLVM 全部行为。
 
 mem2reg 将入口块中不逃逸、非 volatile、读取前必有写入的标量栈槽提升为 SSA，支持分支、循环和重复 CFG 边；按活跃性插入 phi。不能安全提升的槽保留，不补零或 undef，包括未初始化读取、不可达使用，以及需要从不可达前驱补齐 phi 的情况。具体范围与验收记录见 docs/middle-end/passes.md。
 
-AST lowering、聚合/全局对象、运行时 ABI 和完整优化管线尚未实现。底层 add/sub/mul 为无溢出标志的整数 IR 运算，不代表已完成 Nova 的溢出 trap lowering。
+AST lowering、全局对象、运行时 ABI 和完整优化管线尚未实现。底层 add/sub/mul 为无溢出标志的整数 IR 运算，不代表已完成 Nova 的溢出 trap lowering。
 
 示例使用 x86_64-unknown-unknown，只指定架构，不选择目标 OS 或完整 DataLayout；它是 IR 基础设施演示，尚不是可交付后端的完整编译结果。
 
