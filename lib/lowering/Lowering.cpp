@@ -460,3 +460,252 @@ LoweredModule Lowerer::run() {
   if (!diagnostics.empty()) fail("lowering.invalid_ir", diagnostics.front().message);
   return std::move(output_);
 }
+
+Value& Lowerer::stringCompare(Value& left, Value& right) {
+  auto* saved_function = function_; auto* saved_block = block_; auto* saved_node = current_;
+  if (!string_compare_) {
+    string_compare_ = &module().addFunction("__nvc_string_compare", context().intType(32), {&stringType(), &stringType()}, false, ir::Linkage::Internal);
+    function_ = string_compare_; block_ = &function_->addBlock(); current_ = nullptr;
+    auto& lp = stringPart(function_->argument(0), 0); auto& ln = stringPart(function_->argument(0), 1);
+    auto& rp = stringPart(function_->argument(1), 0); auto& rn = stringPart(function_->argument(1), 1);
+    auto& index = slot(context().intType(64)); builder().store(integer(64, 0), index);
+    auto& test = function_->addBlock(); auto& body = function_->addBlock(); auto& lengths = function_->addBlock();
+    auto& different = function_->addBlock(); auto& next = function_->addBlock();
+    builder().branch(test); block_ = &test;
+    auto& i = builder().load(context().intType(64), index);
+    auto& lin = builder().compare(Predicate::ULT, i, ln); auto& rin = builder().compare(Predicate::ULT, i, rn);
+    auto& both = builder().binary(Opcode::And, lin, rin); builder().conditionalBranch(both, body, lengths);
+    block_ = &body;
+    auto& la = builder().pointerOffset(lp, context().intType(8), i); auto& ra = builder().pointerOffset(rp, context().intType(8), i);
+    auto& l = builder().load(context().intType(8), la); auto& r = builder().load(context().intType(8), ra);
+    auto& equal = builder().compare(Predicate::EQ, l, r); builder().conditionalBranch(equal, next, different);
+    block_ = &different;
+    auto& less = builder().compare(Predicate::ULT, l, r); auto& answer = builder().select(less, integer(32, -1), integer(32, 1)); builder().ret(answer);
+    block_ = &next; auto& advanced = builder().add(i, integer(64, 1)); builder().store(advanced, index); builder().branch(test);
+    block_ = &lengths;
+    auto& same = builder().compare(Predicate::EQ, ln, rn); auto& shorter = builder().compare(Predicate::ULT, ln, rn);
+    auto& order = builder().select(shorter, integer(32, -1), integer(32, 1)); auto& result = builder().select(same, integer(32, 0), order); builder().ret(result);
+    function_ = saved_function; block_ = saved_block; current_ = saved_node;
+  }
+  return mark(builder().call(*string_compare_, {&left, &right}));
+}
+Value& Lowerer::compare(ast::BinaryOp op, Value& left, Value& right, ast::TypeId operand_type) {
+  if (&left.type() != &right.type()) fail("lowering.invalid_ast", "comparison requires explicit common operand type");
+  if (builtin(operand_type, ast::BuiltinKind::String)) {
+    if (op != ast::BinaryOp::Equal && op != ast::BinaryOp::NotEqual)
+      fail("lowering.invalid_ast", "string ordering is not a Nova operator");
+    auto& order = stringCompare(left, right);
+    return mark(builder().compare(op == ast::BinaryOp::Equal ? Predicate::EQ : Predicate::NE, order, integer(32, 0)));
+  }
+  if (left.type().kind() == TypeKind::Double) {
+    FloatPredicate predicate = FloatPredicate::OEQ;
+    switch (op) {
+    case ast::BinaryOp::Equal: predicate = FloatPredicate::OEQ; break;
+    case ast::BinaryOp::NotEqual: predicate = FloatPredicate::UNE; break;
+    case ast::BinaryOp::Less: predicate = FloatPredicate::OLT; break;
+    case ast::BinaryOp::LessEqual: predicate = FloatPredicate::OLE; break;
+    case ast::BinaryOp::Greater: predicate = FloatPredicate::OGT; break;
+    case ast::BinaryOp::GreaterEqual: predicate = FloatPredicate::OGE; break;
+    default: fail("lowering.invalid_ast", "invalid comparison operator");
+    }
+    return mark(builder().floatingCompare(predicate, left, right));
+  }
+  const bool unsigned_byte = builtin(operand_type, ast::BuiltinKind::Char);
+  Predicate predicate = Predicate::EQ;
+  switch (op) {
+  case ast::BinaryOp::Equal: predicate = Predicate::EQ; break;
+  case ast::BinaryOp::NotEqual: predicate = Predicate::NE; break;
+  case ast::BinaryOp::Less: predicate = unsigned_byte ? Predicate::ULT : Predicate::SLT; break;
+  case ast::BinaryOp::LessEqual: predicate = unsigned_byte ? Predicate::ULE : Predicate::SLE; break;
+  case ast::BinaryOp::Greater: predicate = unsigned_byte ? Predicate::UGT : Predicate::SGT; break;
+  case ast::BinaryOp::GreaterEqual: predicate = unsigned_byte ? Predicate::UGE : Predicate::SGE; break;
+  default: fail("lowering.invalid_ast", "invalid comparison operator");
+  }
+  if (builtin(operand_type, ast::BuiltinKind::Bool) && predicate != Predicate::EQ && predicate != Predicate::NE)
+    fail("lowering.invalid_ast", "bool only supports equality comparisons");
+  return mark(builder().compare(predicate, left, right));
+}
+Value* Lowerer::emit(ast::ExprId id) {
+  const auto& e = expression(id); auto* previous = current_; current_ = &e.node;
+  if (active_expr_.size() + active_stmt_.size() > 512) fail("lowering.capacity", "AST nesting exceeds the supported depth of 512");
+  if (!active_expr_.insert(id.value).second) fail("lowering.invalid_ast", "expression evaluation cycle");
+  if (e.info.borrow) {
+    const auto& borrow = lookup(unit_.borrows, *e.info.borrow, "borrow");
+    if (borrow.lifetime_check == ast::LifetimeCheck::RequiresRuntimeValidation)
+      fail("lowering.runtime_abi", "runtime borrow validation binding is missing");
+  }
+  auto* result = emitPayload(e);
+  if (!block_->terminated()) {
+    if (e.info.category == ast::Category::Void) {
+      if (!builtin(e.info.type, ast::BuiltinKind::Void) || result) fail("lowering.invalid_ast", "invalid void expression result");
+    } else {
+      if (!result) fail("lowering.invalid_ast", "non-void expression produced no value");
+      const auto& expected = e.info.category == ast::Category::Value ? type(e.info.type) : context().pointerType();
+      if (&result->type() != &expected) fail("lowering.invalid_ast", "expression result type/category mismatch");
+    }
+    if (e.info.completion == ast::Completion::NoNormalCompletion) fail("lowering.invalid_ast", "NoNormalCompletion expression unexpectedly falls through");
+  }
+  active_expr_.erase(id.value); current_ = previous; return result;
+}
+Value* Lowerer::emitPayload(const ast::Expr& e) {
+  return std::visit(Visit{
+    [&](const ast::BoolLiteral& n) -> Value* { if (!builtin(e.info.type, ast::BuiltinKind::Bool)) fail("lowering.invalid_ast", "bool literal type mismatch"); return &integer(1, n.value); },
+    [&](const ast::CharLiteral& n) -> Value* { if (n.value > 127 || !builtin(e.info.type, ast::BuiltinKind::Char)) fail("lowering.invalid_ast", "source char literal must be ASCII"); return &integer(8, n.value); },
+    [&](const ast::IntLiteral& n) -> Value* { if (!builtin(e.info.type, ast::BuiltinKind::Int)) fail("lowering.invalid_ast", "integer literal type mismatch"); return &integer(32, n.value); },
+    [&](const ast::FloatLiteral& n) -> Value* { if (!builtin(e.info.type, ast::BuiltinKind::Float)) fail("lowering.invalid_ast", "float literal type mismatch"); return &context().floating(n.binary64_bits); },
+    [&](const ast::StringLiteral& n) -> Value* { if (!builtin(e.info.type, ast::BuiltinKind::String) || n.utf8_bytes.size() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) fail("lowering.invalid_ast", "invalid string literal type or length"); return &stringLiteral(n.utf8_bytes); },
+    [&](const ast::NoneLiteral&) -> Value* { if (e.info.category != ast::Category::Void) fail("lowering.invalid_ast", "none must have void category"); return nullptr; },
+    [&](const ast::DeclRefExpr& n) -> Value* {
+      const auto& v = variable(n.declaration);
+      if (e.info.category != ast::Category::Place || !sameType(v.type, e.info.type)) fail("lowering.invalid_ast", "variable reference must be a place of its declared type");
+      if (e.info.access.may_write_place && (v.binding_readonly || v.binding == ast::BindingMode::ReadOnlyAlias || v.binding == ast::BindingMode::CallReadOnlyAlias)) fail("lowering.invalid_ast", "readonly variable advertised as writable");
+      auto found = slots_.find(n.declaration.value); if (found != slots_.end()) return found->second;
+      auto global = globals_.find(n.declaration.value); if (global != globals_.end()) return global->second;
+      fail("lowering.invalid_ast", "variable used before its declaration or outside this function");
+    },
+    [&](const ast::ReadExpr& n) -> Value* {
+      const auto& source = expression(n.place);
+      if ((source.info.category != ast::Category::Place && source.info.category != ast::Category::Borrow) || !source.info.access.may_read || !sameType(source.info.type, e.info.type)) fail("lowering.invalid_ast", "Read requires a readable place/borrow of the same type");
+      auto* address = emit(n.place); if (block_->terminated()) return nullptr;
+      return &mark(builder().load(type(e.info.type), requireValue(address)));
+    },
+    [&](const ast::BindReferenceExpr& n) -> Value* {
+      const auto& source = expression(n.place);
+      if ((source.info.category != ast::Category::Place && source.info.category != ast::Category::Borrow) || n.mode == ast::BindingMode::Value ||
+          (n.mode == ast::BindingMode::MutableAlias && !source.info.access.may_write_place) || !sameType(source.info.type, e.info.type)) fail("lowering.invalid_ast", "invalid reference binding");
+      return emit(n.place);
+    },
+    [&](const ast::MaterializeTemporaryExpr& n) -> Value* {
+      auto* value = emit(n.value); if (block_->terminated()) return nullptr;
+      if (expression(n.value).info.category != ast::Category::Value || !sameType(expression(n.value).info.type, e.info.type)) fail("lowering.invalid_ast", "invalid temporary materialization");
+      auto& address = slot(type(e.info.type)); mark(builder().store(requireValue(value), address)); return &address;
+    },
+    [&](const ast::UnaryExpr& n) -> Value* {
+      auto* input = emit(n.operand); if (block_->terminated()) return nullptr; auto& value = requireValue(input);
+      if (n.op == ast::UnaryOp::Not) {
+        if (!builtin(expression(n.operand).info.type, ast::BuiltinKind::Bool)) fail("lowering.invalid_ast", "not requires bool");
+        return &mark(builder().binary(Opcode::Xor, value, integer(1, 1)));
+      }
+      if (!sameType(expression(n.operand).info.type, e.info.type) ||
+          (!builtin(e.info.type, ast::BuiltinKind::Int) && !builtin(e.info.type, ast::BuiltinKind::Float))) fail("lowering.invalid_ast", "unary numeric operator requires int or float");
+      if (n.op == ast::UnaryOp::Plus) return &value;
+      if (builtin(e.info.type, ast::BuiltinKind::Float)) return &mark(builder().floatingNegate(value));
+      return &checkedInteger(ast::BinaryOp::Subtract, integer(32, 0), value);
+    },
+    [&](const ast::BinaryExpr& n) -> Value* {
+      auto* left = emit(n.left); if (block_->terminated()) return nullptr;
+      const auto& operand_type = expression(n.left).info.type;
+      if (!sameType(operand_type, expression(n.right).info.type)) fail("lowering.invalid_ast", "binary operands require explicit common type");
+      if (n.op == ast::BinaryOp::And || n.op == ast::BinaryOp::Or) {
+        if (!builtin(operand_type, ast::BuiltinKind::Bool)) fail("lowering.invalid_ast", "short-circuit operands must be bool");
+        auto* entry = block_; auto& rhs = function_->addBlock(); auto& merge = function_->addBlock();
+        if (n.op == ast::BinaryOp::And) mark(builder().conditionalBranch(requireValue(left), rhs, merge));
+        else mark(builder().conditionalBranch(requireValue(left), merge, rhs));
+        block_ = &rhs; auto* right = emit(n.right); auto* rhs_end = block_; const bool reaches = !block_->terminated();
+        if (reaches) builder().branch(merge);
+        block_ = &merge; auto& phi = builder().phi(context().intType(1));
+        phi.addIncoming(integer(1, n.op == ast::BinaryOp::Or), *entry);
+        if (reaches) phi.addIncoming(requireValue(right), *rhs_end);
+        return &mark(phi);
+      }
+      auto* right = emit(n.right); if (block_->terminated()) return nullptr;
+      auto& a = requireValue(left); auto& b = requireValue(right);
+      if (n.op == ast::BinaryOp::Xor) {
+        if (!builtin(operand_type, ast::BuiltinKind::Bool)) fail("lowering.invalid_ast", "xor operands must be bool");
+        return &mark(builder().binary(Opcode::Xor, a, b));
+      }
+      if (n.op >= ast::BinaryOp::Less && n.op <= ast::BinaryOp::NotEqual) return &compare(n.op, a, b, operand_type);
+      if (builtin(operand_type, ast::BuiltinKind::Int)) return &checkedInteger(n.op, a, b);
+      if (!builtin(operand_type, ast::BuiltinKind::Float) || n.op == ast::BinaryOp::Remainder) fail("lowering.invalid_ast", "invalid numeric operand types");
+      auto op = n.op == ast::BinaryOp::Add ? Opcode::FAdd : n.op == ast::BinaryOp::Subtract ? Opcode::FSub : n.op == ast::BinaryOp::Multiply ? Opcode::FMul : Opcode::FDiv;
+      return &mark(builder().binary(op, a, b));
+    },
+    [&](const ast::ConvertExpr& n) -> Value* {
+      auto* input = emit(n.operand); if (block_->terminated()) return nullptr; auto& value = requireValue(input);
+      auto source_type = expression(n.operand).info.type;
+      switch (n.kind) {
+      case ast::ConversionKind::CharToInt:
+        if (!builtin(source_type, ast::BuiltinKind::Char) || !builtin(e.info.type, ast::BuiltinKind::Int)) break;
+        return &mark(builder().cast(Opcode::ZExt, value, context().intType(32)));
+      case ast::ConversionKind::IntToFloat:
+        if (!builtin(source_type, ast::BuiltinKind::Int) || !builtin(e.info.type, ast::BuiltinKind::Float)) break;
+        return &mark(builder().cast(Opcode::SIToFP, value, context().doubleType()));
+      case ast::ConversionKind::IntToChar: {
+        if (!builtin(source_type, ast::BuiltinKind::Int) || !builtin(e.info.type, ast::BuiltinKind::Char)) break;
+        auto& invalid = builder().compare(Predicate::UGT, value, integer(32, 255));
+        guard(invalid, "NOVA-R-CONVERSION", options_.runtime.conversion_code);
+        return &mark(builder().cast(Opcode::Trunc, value, context().intType(8)));
+      }
+      case ast::ConversionKind::FloatToInt: {
+        if (!builtin(source_type, ast::BuiltinKind::Float) || !builtin(e.info.type, ast::BuiltinKind::Int)) break;
+        // fptosi is defined only after truncation fits; ordered checks reject NaN.
+        auto& above = builder().floatingCompare(FloatPredicate::OGT, value, floating(-2147483649.0));
+        auto& below = builder().floatingCompare(FloatPredicate::OLT, value, floating(2147483648.0));
+        auto& valid = builder().binary(Opcode::And, above, below);
+        auto& invalid = builder().binary(Opcode::Xor, valid, integer(1, 1));
+        guard(invalid, "NOVA-R-CONVERSION", options_.runtime.conversion_code);
+        return &mark(builder().cast(Opcode::FPToSI, value, context().intType(32)));
+      }
+      case ast::ConversionKind::DerivedToBase: fail("lowering.runtime_abi", "class layout ABI is not selected");
+      }
+      fail("lowering.invalid_ast", "conversion kind/type mismatch");
+    },
+    [&](const ast::AssignExpr& n) -> Value* {
+      const auto& target = expression(n.target);
+      if (!target.info.access.may_write_place || (target.info.category != ast::Category::Place && target.info.category != ast::Category::Borrow) ||
+          expression(n.value).info.category != ast::Category::Value || !sameType(target.info.type, expression(n.value).info.type)) fail("lowering.invalid_ast", "assignment requires writable target and converted value");
+      auto* address = emit(n.target); if (block_->terminated()) return nullptr;
+      auto* value = emit(n.value); if (!block_->terminated()) mark(builder().store(requireValue(value), requireValue(address)));
+      return nullptr;
+    },
+    [&](const ast::MultiAssignExpr& n) -> Value* {
+      std::vector<Value*> addresses, values;
+      for (std::size_t i = 0; i < n.targets.size(); ++i) {
+        const auto& target = expression(n.targets[i]);
+        if (!target.info.access.may_write_place || !sameType(target.info.type, expression(n.values[i]).info.type) || expression(n.values[i]).info.category != ast::Category::Value) fail("lowering.invalid_ast", "invalid multi-assignment binding");
+        addresses.push_back(emit(n.targets[i])); if (block_->terminated()) return nullptr;
+      }
+      for (auto id : n.values) { values.push_back(emit(id)); if (block_->terminated()) return nullptr; }
+      for (std::size_t i = 0; i < addresses.size(); ++i) mark(builder().store(requireValue(values[i]), requireValue(addresses[i])));
+      return nullptr;
+    },
+    [&](const ast::CallExpr& n) -> Value* { return lowerCall(n); },
+    [&](const ast::IndexExpr& n) -> Value* {
+      if (!builtin(expression(n.object).info.type, ast::BuiltinKind::String) || n.indices.size() != 1 || e.info.access.may_write_place)
+        fail("lowering.runtime_abi", "array shape/element layout ABI is not selected, or invalid string index");
+      auto* object = emit(n.object); if (block_->terminated()) return nullptr;
+      Value* string = object;
+      if (expression(n.object).info.category != ast::Category::Value) string = &builder().load(stringType(), requireValue(object));
+      auto& data = stringPart(requireValue(string), 0); auto& length = stringPart(requireValue(string), 1);
+      auto* index = emit(n.indices[0]); if (block_->terminated()) return nullptr;
+      if (!builtin(expression(n.indices[0]).info.type, ast::BuiltinKind::Int)) fail("lowering.invalid_ast", "string index must be int");
+      auto& wide = builder().cast(Opcode::SExt, requireValue(index), context().intType(64));
+      auto& bad = builder().compare(Predicate::UGE, wide, length); guard(bad, "NOVA-R-BOUNDS", options_.runtime.bounds_code);
+      return &mark(builder().pointerOffset(data, context().intType(8), wide));
+    },
+    [&](const ast::StringSliceExpr& n) -> Value* {
+      if (!builtin(expression(n.string).info.type, ast::BuiltinKind::String) || e.info.category != ast::Category::Borrow || e.info.access.may_write_place)
+        fail("lowering.invalid_ast", "string slice requires readonly borrowed string");
+      auto* object = emit(n.string); if (block_->terminated()) return nullptr;
+      Value* string = object;
+      if (expression(n.string).info.category != ast::Category::Value) string = &builder().load(stringType(), requireValue(object));
+      auto& data = stringPart(requireValue(string), 0); auto& length = stringPart(requireValue(string), 1);
+      auto* begin = emit(n.begin); if (block_->terminated()) return nullptr;
+      auto* end = emit(n.end); if (block_->terminated()) return nullptr;
+      if (!builtin(expression(n.begin).info.type, ast::BuiltinKind::Int) || !builtin(expression(n.end).info.type, ast::BuiltinKind::Int)) fail("lowering.invalid_ast", "slice bounds must be int");
+      auto& a = builder().cast(Opcode::SExt, requireValue(begin), context().intType(64));
+      auto& b = builder().cast(Opcode::SExt, requireValue(end), context().intType(64));
+      auto& reversed = builder().compare(Predicate::UGT, a, b); auto& outside = builder().compare(Predicate::UGT, b, length);
+      auto& bad = builder().binary(Opcode::Or, reversed, outside); guard(bad, "NOVA-R-BOUNDS", options_.runtime.bounds_code);
+      auto& pointer = builder().pointerOffset(data, context().intType(8), a); auto& count = builder().sub(b, a);
+      auto& view = assembleString(pointer, count); auto& address = slot(stringType()); builder().store(view, address); return &address;
+    },
+    [&](const ast::BlockExpr& n) -> Value* { return lowerBlock(n); },
+    [&](const ast::IfExpr& n) -> Value* { return lowerIf(n, e.info); },
+    [&](const ast::MatchExpr& n) -> Value* { return lowerMatch(n, e.info); },
+    [&](const ast::ConstructExpr&) -> Value* { fail("lowering.runtime_abi", "object allocation/GC root ABI is not specified"); },
+    [&](const ast::FieldExpr&) -> Value* { fail("lowering.runtime_abi", "object layout/import metadata ABI is not selected"); },
+    [&](const ast::ArrayLiteral&) -> Value* { fail("lowering.runtime_abi", "array allocation/shape/GC ABI is not specified"); },
+    [&](const ast::AwaitExpr&) -> Value* { fail("lowering.runtime_abi", "task frame/await ABI is not specified"); }
+  }, e.payload);
+}
