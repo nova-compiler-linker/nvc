@@ -517,6 +517,39 @@ void indvarsEquivalentAndDifferentRecurrences() {
   for (unsigned n = 0; n < 15; ++n) CHECK(execute(fn, {n}) == before[n]);
   CHECK(!run(f.module, "indvars").changed);
 }
+void unrollConstantsAndObservableCalls() {
+  for (unsigned n : {0u, 1u, 5u, 16u, 17u}) {
+    Fixture f;
+    auto& effect = f.module.addFunction("effect", f.i32, {&f.i32}, true);
+    auto& fn = f.module.addFunction("unroll", f.i32, {});
+    auto& entry = fn.addBlock(); auto& header = fn.addBlock(); auto& body = fn.addBlock(); auto& exit = fn.addBlock();
+    Builder b(entry); b.branch(header);
+    b.setInsertPoint(header); auto& index = b.phi(f.i32); auto& total = b.phi(f.i32);
+    auto& first = b.phi(f.i32); auto& second = b.phi(f.i32);
+    index.addIncoming(f.number(0), entry); total.addIncoming(f.number(0), entry);
+    first.addIncoming(f.number(11), entry); second.addIncoming(f.number(22), entry);
+    auto& test = b.compare(Predicate::ULT, index, f.number(n)); b.conditionalBranch(test, body, exit);
+    b.setInsertPoint(body); auto& called = b.call(effect, {&index}); auto& sum = b.add(total, called);
+    auto& inc = b.add(index, f.number(1)); b.branch(header);
+    index.addIncoming(inc, body); total.addIncoming(sum, body);
+    first.addIncoming(second, body); second.addIncoming(first, body);
+    b.setInsertPoint(exit); auto& output = b.phi(f.i32); output.addIncoming(total, header);
+    auto& state = b.sub(first, second); b.ret(b.add(output, state));
+    std::vector<std::uint64_t> trace;
+    auto handler = [&](const Function&, const std::vector<std::uint64_t>& args) {
+      trace.push_back(args.at(0)); return args.at(0) + 1;
+    };
+    const auto expected = execute(fn, {}, handler); const auto expected_trace = trace; trace.clear();
+    const auto text = print(f.module);
+    CHECK(run(f.module, "loop-unroll").changed == (n <= 16));
+    CHECK(execute(fn, {}, handler) == expected && trace == expected_trace);
+    if (n <= 16) {
+      FunctionAnalysisManager analyses(f.module); CHECK(analyses.loopInfo(fn)->loops().empty());
+      CHECK(count(fn, Opcode::Call) == n);
+    } else CHECK(print(f.module) == text);
+    CHECK(!run(f.module, "loop-unroll").changed);
+  }
+}
 } // namespace
 
 int main() {
@@ -546,7 +579,8 @@ int main() {
       {"da memory directions and loop carrying", dependenceDirectionsAndLoopCarrying},
       {"licm invariant chains and zero trip", licmInvariantChains},
       {"licm memory and call barriers", licmRetainsMemoryAndCalls},
-      {"indvars equivalent and distinct recurrences", indvarsEquivalentAndDifferentRecurrences}};
+      {"indvars equivalent and distinct recurrences", indvarsEquivalentAndDifferentRecurrences},
+      {"loop-unroll bounded counts calls and parallel phis", unrollConstantsAndObservableCalls}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

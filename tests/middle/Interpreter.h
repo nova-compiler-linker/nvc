@@ -2,6 +2,7 @@
 
 #include "nvc/ir/IR.h"
 #include <map>
+#include <functional>
 #include <stdexcept>
 
 namespace nvc::test {
@@ -11,7 +12,9 @@ inline void require(bool condition) {
 }
 
 // Independent, test-only scalar interpreter. Models IR bit arithmetic, not Nova lowering.
-inline std::uint64_t execute(const Function& function, const std::vector<std::uint64_t>& arguments) {
+using CallHandler = std::function<std::uint64_t(const Function&, const std::vector<std::uint64_t>&)>;
+inline std::uint64_t execute(const Function& function, const std::vector<std::uint64_t>& arguments,
+                             const CallHandler& call_handler = {}) {
   require(arguments.size() == function.arguments().size());
   std::map<const Value*, std::uint64_t> values;
   using Location = std::pair<const Value*, std::vector<unsigned>>;
@@ -99,7 +102,14 @@ inline std::uint64_t execute(const Function& function, const std::vector<std::ui
         next = &static_cast<const BasicBlock&>(operand(get(operand(0)) ? 1 : 2));
         break;
       case Opcode::Ret: return instruction.operandCount() ? get(operand(0)) : 0;
-      case Opcode::Call: throw std::runtime_error("test interpreter does not model external calls");
+      case Opcode::Call: {
+        if (!call_handler) throw std::runtime_error("test interpreter does not model external calls");
+        std::vector<std::uint64_t> call_arguments;
+        for (std::size_t i = 1; i < instruction.operandCount(); ++i) call_arguments.push_back(get(operand(i)));
+        const auto returned = call_handler(static_cast<const Function&>(operand(0)), call_arguments);
+        if (!instruction.type().isVoid()) values[&instruction] = returned & mask(instruction.type());
+        break;
+      }
       case Opcode::Unreachable: throw std::runtime_error("test executed unreachable");
       }
     }

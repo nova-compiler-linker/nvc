@@ -89,6 +89,7 @@ std::size_t rotateLoops(Function& function, FunctionAnalysisManager& analyses) {
   std::size_t rotated = 0;
   while (true) {
     const auto info = analyses.loopInfo(function);
+    const auto dominators = analyses.dominatorTree(function);
     bool changed = false;
     for (const auto& loop : info->loops()) {
       if (!loop.simplified() || loop.blocks.size() != 2 || loop.exit_blocks.size() != 1) continue;
@@ -97,6 +98,7 @@ std::size_t rotateLoops(Function& function, FunctionAnalysisManager& analyses) {
       auto& exit = *const_cast<BasicBlock*>(loop.exit_blocks[0]);
       auto& test = *header.instructions().back();
       auto& backedge = *body.instructions().back();
+      if (dominators->predecessors(body).size() != 1 || dominators->predecessors(body)[0] != &header) continue;
       if (test.opcode() != Opcode::CondBr || backedge.opcode() != Opcode::Br ||
           &backedge.operand(0) != &header ||
           (!body.instructions().empty() && body.instructions()[0]->opcode() == Opcode::Phi)) continue;
@@ -266,6 +268,7 @@ std::size_t unrollSmallLoops(Function& function, FunctionAnalysisManager& analys
   while (true) {
     const auto loops = analyses.loopInfo(function);
     const auto scalar = analyses.scalarEvolution(function);
+    const auto dominators = analyses.dominatorTree(function);
     bool changed = false;
     for (const auto& loop : loops->loops()) {
       const auto count = scalar->constantTripCount(*loop.header);
@@ -275,6 +278,7 @@ std::size_t unrollSmallLoops(Function& function, FunctionAnalysisManager& analys
       auto& exit = *const_cast<BasicBlock*>(loop.exit_blocks[0]);
       auto& preheader = *const_cast<BasicBlock*>(loop.preheader);
       auto& branch = *header.instructions().back();
+      if (dominators->predecessors(body).size() != 1 || dominators->predecessors(body)[0] != &header) continue;
       if (branch.opcode() != Opcode::CondBr || &branch.operand(1) != &body || &branch.operand(2) != &exit ||
           body.instructions()[0]->opcode() == Opcode::Phi || body.instructions().size() * *count > 256) continue;
       std::vector<Instruction*> phis;
