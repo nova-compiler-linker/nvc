@@ -573,7 +573,8 @@ void simplifyCfgDeadEdgesAndMerging() {
     auto& fn = f.module.addFunction("cfg", f.i32, {&f.i1, &f.i32});
     auto& entry = fn.addBlock(); auto& yes = fn.addBlock(); auto& no = fn.addBlock(); auto& merge = fn.addBlock();
     Builder b(entry);
-    b.conditionalBranch(duplicate ? fn.argument(0) : f.context.integer(f.i1, 1), yes, duplicate ? yes : no);
+    Value& branch_condition = duplicate ? static_cast<Value&>(fn.argument(0)) : f.context.integer(f.i1, 1);
+    b.conditionalBranch(branch_condition, yes, duplicate ? yes : no);
     b.setInsertPoint(yes);
     Value* incoming = &fn.argument(1);
     if (duplicate) {
