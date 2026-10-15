@@ -1,5 +1,15 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.21)
 project(nvc LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options("$<$<CONFIG:Debug>:-fno-omit-frame-pointer>")
+elseif(CMAKE_TOOLCHAIN_FILE MATCHES "clang.cmake$")
+  message(FATAL_ERROR "The Clang toolchain requires a Clang C++ compiler")
+endif()
 
 add_library(nvc_ir STATIC lib/ir/IR.cpp lib/ir/Verifier.cpp lib/ir/Printer.cpp)
 target_include_directories(nvc_ir PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -35,4 +45,10 @@ if(BUILD_TESTING)
   add_executable(nvc-pass-tests tests/middle/pass_test.cpp)
   target_link_libraries(nvc-pass-tests PRIVATE nvc_middle)
   add_test(NAME middle.passes COMMAND nvc-pass-tests)
+  set_tests_properties(middle.ir middle.passes PROPERTIES TIMEOUT 30)
+  add_custom_target(check
+    COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure
+    DEPENDS nvc-ir-tests nvc-pass-tests
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+    USES_TERMINAL)
 endif()

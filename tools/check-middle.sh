@@ -5,7 +5,17 @@ root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_dir=$(mktemp -d "${TMPDIR:-/tmp}/nvc-middle.XXXXXX")
 trap 'rm -rf "$build_dir"' EXIT HUP INT TERM
 cd "$root_dir"
-cxx=${CXX:-c++}
+if [ -n "${CXX:-}" ]; then
+  cxx=$CXX
+elif [ -n "${NVC_LLVM_ROOT:-}" ]; then
+  cxx=$NVC_LLVM_ROOT/bin/clang++
+elif [ -x /opt/homebrew/opt/llvm/bin/clang++ ]; then
+  cxx=/opt/homebrew/opt/llvm/bin/clang++
+elif [ -x /usr/local/opt/llvm/bin/clang++ ]; then
+  cxx=/usr/local/opt/llvm/bin/clang++
+else
+  cxx=clang++
+fi
 
 case "${NVC_SANITIZE:-0}" in
   0) set -- ;;

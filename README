@@ -17,14 +17,42 @@ AST lowering、聚合/全局对象、运行时 ABI 和完整优化管线尚未�
 
 示例使用 x86_64-unknown-unknown，只指定架构，不选择目标 OS 或完整 DataLayout；它是 IR 基础设施演示，尚不是可交付后端的完整编译结果。
 
-构建与测试（已安装 CMake 时）：
+开发工具链为 Clang、CMake/CTest、LLDB，要求 CMake 3.21 及以上。macOS 可通过 Homebrew 安装当前稳定版：
 
-    cmake -S . -B build -DBUILD_TESTING=ON
-    cmake --build build
-    ctest --test-dir build --output-on-failure
-    ./build/nvc-ir-demo
-    ./build/nvc-mem2reg-demo --before
-    ./build/nvc-mem2reg-demo
+    brew install llvm lldb cmake
+
+macOS 的 Clang 和 LLDB 优先采用 Homebrew 的稳定路径；也可在首次配置前设置 NVC_LLVM_ROOT 指向其他 LLVM 安装前缀。切换编译器安装后应删除对应构建目录并重新配置，避免沿用旧 CMake 缓存。工具本身使用 LLVM 不改变中端自行实现、不链接 LLVM 库的约定。
+
+Debug 构建、测试与示例：
+
+    cmake --preset clang-debug
+    cmake --build --preset clang-debug --parallel
+    ctest --preset clang-debug
+    ./build/clang-debug/nvc-ir-demo
+    ./build/clang-debug/nvc-mem2reg-demo --before
+    ./build/clang-debug/nvc-mem2reg-demo
+
+Release 构建与测试：
+
+    cmake --preset clang-release
+    cmake --build --preset clang-release --parallel
+    ctest --preset clang-release
+
+两个配置使用独立目录，均生成 compile_commands.json。Debug 保留调试符号和栈帧；CTest 单组测试超时为 30 秒。也可通过 cmake --build --preset clang-debug --target check 构建并运行测试。构建的是宿主平台可执行的中端程序，IR 的目标配置仍由调用方显式提供。
+
+LLDB 调试（脚本先配置并构建 Debug 目标）：
+
+    sh tools/debug-middle.sh nvc-mem2reg-demo
+
+进入 LLDB 后设置断点并启动：
+
+    breakpoint set --name main
+    run
+    next
+    frame variable
+    continue
+
+脚本还接受 nvc-ir-demo、nvc-ir-tests、nvc-pass-tests，目标名之后的参数传给程序。可设置 LLDB 为调试器路径。自定义工具位置放在环境或未跟踪的 CMakeUserPresets.json，不提交本机绝对路径。预设和调试命令分别参考 [CMake Presets](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html) 与 [LLDB Tutorial](https://lldb.llvm.org/use/tutorial.html)。
 
 直接使用可用 C++17 编译器检查：
 
