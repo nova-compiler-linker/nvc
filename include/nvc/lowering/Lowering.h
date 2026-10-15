@@ -15,7 +15,8 @@ inline constexpr const char* semanticBaseline = "nova-2.0-2026-10-15";
 // The concrete ABI bridge is explicit and versioned. The fifth-chapter trap
 // symbol is adopted, but its conflicting inline string layout is not.
 struct RuntimeABI {
-  std::string version = "nova-spec5-trap-bridge-v1";
+  std::string version = "nova-runtime-v1";
+  std::string managed_prefix = "__nova_rt_v1_";
   std::string trap_symbol = "__nova_trap";
   std::string exit_symbol = "__nova_exit";
   std::int32_t bounds_code = 2001, arithmetic_code = 2002, conversion_code = 2005, zero_step_code = 2005;
@@ -23,6 +24,9 @@ struct RuntimeABI {
 struct LoweringOptions {
   ir::TargetDescription target; // required, never inferred from the host
   RuntimeABI runtime;
+  // Explicit choice for the contract P03: mathematical range induction uses i64,
+  // never exposing out-of-i32 terminal values or inventing an extra trap.
+  bool wide_range_induction = false;
   // Explicit native/exported symbol overrides keyed by one-based DeclId.
   // ImportedNative declarations require this map; no guessed native ABI name.
   std::map<std::uint32_t, std::string> symbols;

@@ -179,6 +179,8 @@ public:
   bool isCall() const noexcept { return opcode_ == Opcode::Call || opcode_ == Opcode::IndirectCall; }
   const Type* memoryType() const noexcept { return memory_type_; }
   bool isVolatile() const noexcept { return volatile_; }
+  unsigned alignment() const noexcept { return alignment_; }
+  void setAlignment(unsigned alignment);
   // Constant, zero-base aggregate GEP subset; null means malformed or not GEP.
   const Type* indexedType() const noexcept;
   const std::optional<SourceLocation>& sourceLocation() const noexcept { return source_location_; }
@@ -212,6 +214,7 @@ private:
   BasicBlock& block_;
   const Type* memory_type_;
   bool volatile_;
+  unsigned alignment_ = 0;
   std::vector<std::unique_ptr<Use>> operands_;
   std::optional<SourceLocation> source_location_;
   std::vector<DebugId> debug_references_;
@@ -389,7 +392,8 @@ private:
 class Builder final {
 public:
   explicit Builder(BasicBlock& block) : block_(&block) {}
-  void setInsertPoint(BasicBlock& block) noexcept { block_ = &block; }
+  void setInsertPoint(BasicBlock& block) noexcept { block_ = &block; before_ = nullptr; }
+  void setInsertBefore(Instruction& instruction) noexcept { block_ = &instruction.block(); before_ = &instruction; }
   Instruction& add(Value& left, Value& right);
   Instruction& sub(Value& left, Value& right);
   Instruction& mul(Value& left, Value& right);
@@ -424,6 +428,7 @@ private:
                     Predicate predicate = Predicate::EQ, const Type* memory_type = nullptr,
                     bool is_volatile = false);
   BasicBlock* block_;
+  Instruction* before_ = nullptr;
 };
 
 } // namespace nvc::ir

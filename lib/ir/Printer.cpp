@@ -202,6 +202,7 @@ public:
       output_ << "unreachable";
       break;
     }
+    if (instruction.alignment()) output_ << ", align " << instruction.alignment();
     if (instruction.sourceLocation()) {
       const auto& location = *instruction.sourceLocation();
       output_ << " ; source " << quote(location.file) << ":" << location.line << ":" << location.column;

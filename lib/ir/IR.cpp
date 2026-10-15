@@ -165,7 +165,13 @@ void Instruction::setDebugReferences(std::vector<DebugId> references) {
   for (auto id : references) module.debugRecord(id);
   debug_references_ = std::move(references); block_.function().noteMutation(false);
 }
+void Instruction::setAlignment(unsigned alignment) {
+  require((opcode_ == Opcode::Load || opcode_ == Opcode::Store || opcode_ == Opcode::Alloca) &&
+          alignment && (alignment & (alignment-1)) == 0, "invalid memory alignment");
+  alignment_ = alignment; block_.function().noteMutation(false);
+}
 void Instruction::copySourceMetadata(const Instruction& source) {
+  alignment_ = source.alignment_;
   require(source.debug_references_.empty() || &source.block().function().module() == &block_.function().module(),
           "debug records belong to another module");
   source_location_ = source.source_location_; debug_references_ = source.debug_references_;
@@ -517,9 +523,14 @@ DataConstant& Module::addData(std::string name, std::string bytes) {
 Instruction& Builder::emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,
                            Predicate predicate, const Type* memory_type, bool is_volatile) {
   sameContext(type, block_->type().context());
-  require(!block_->terminated(), "cannot insert after a terminator");
-  return block_->append(std::unique_ptr<Instruction>(
-      new Instruction(type, opcode, *block_, operands, predicate, memory_type, is_volatile)));
+  require(before_ || !block_->terminated(), "cannot insert after a terminator");
+  auto value = std::unique_ptr<Instruction>(new Instruction(type, opcode, *block_, operands, predicate, memory_type, is_volatile));
+  if (!before_) return block_->append(std::move(value));
+  require(!before_->isTerminator() || !value->isTerminator(), "cannot insert a second terminator");
+  auto found = std::find_if(block_->instructions_.begin(), block_->instructions_.end(), [&](const auto& item) { return item.get() == before_; });
+  require(found != block_->instructions_.end() && before_->opcode() != Opcode::Phi, "invalid insertion point");
+  auto* result = value.get(); block_->instructions_.insert(found, std::move(value));
+  block_->function().noteMutation(result->isTerminator()); return *result;
 }
 Instruction& Builder::arithmetic(Opcode opcode, Value& left, Value& right) {
   require(left.type().isInteger() && &left.type() == &right.type(),
