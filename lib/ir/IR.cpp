@@ -163,6 +163,20 @@ void Instruction::addIncoming(Value& value, BasicBlock& predecessor) {
   operands_.push_back(std::move(value_use));
   operands_.push_back(std::move(block_use));
 }
+void Instruction::setIncoming(const std::vector<std::pair<Value*, BasicBlock*>>& incoming) {
+  require(opcode_ == Opcode::Phi, "incoming edges require phi");
+  for (const auto& edge : incoming) {
+    require(edge.first && edge.second && &edge.first->type() == &type() &&
+            &edge.second->function() == &block_.function(), "invalid phi incoming edge");
+  }
+  std::vector<std::unique_ptr<Use>> replacement;
+  replacement.reserve(incoming.size() * 2);
+  for (const auto& edge : incoming) {
+    replacement.push_back(std::unique_ptr<Use>(new Use(*this, *edge.first)));
+    replacement.push_back(std::unique_ptr<Use>(new Use(*this, *edge.second)));
+  }
+  operands_.swap(replacement);
+}
 
 BasicBlock::BasicBlock(Function& function)
     : Value(function.type().context().labelType(), ValueKind::BasicBlock), function_(function) {}

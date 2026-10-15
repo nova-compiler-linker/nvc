@@ -360,6 +360,36 @@ void naturalLoopSelfAndIrreducible() {
     if (!irreducible) CHECK(info->loops()[0].blocks.size() == 1);
   }
 }
+void loopSimplifyEdgesAndPhis() {
+  Fixture f;
+  auto& fn = f.module.addFunction("canonicalize", f.i32, {&f.i1, &f.i1, &f.i32});
+  auto& entry = fn.addBlock(); auto& a = fn.addBlock(); auto& c = fn.addBlock();
+  auto& header = fn.addBlock(); auto& body = fn.addBlock();
+  auto& left = fn.addBlock(); auto& right = fn.addBlock(); auto& exit = fn.addBlock();
+  Builder b(entry); b.conditionalBranch(fn.argument(0), a, c);
+  b.setInsertPoint(a); b.conditionalBranch(fn.argument(1), header, exit);
+  b.setInsertPoint(c); b.branch(header);
+  b.setInsertPoint(header); auto& index = b.phi(f.i32);
+  index.addIncoming(f.number(0), a); index.addIncoming(f.number(5), c);
+  auto& condition = b.compare(Predicate::ULT, index, fn.argument(2)); b.conditionalBranch(condition, body, exit);
+  b.setInsertPoint(body); b.conditionalBranch(fn.argument(1), left, right);
+  b.setInsertPoint(left); auto& one = b.add(index, f.number(1)); b.branch(header);
+  b.setInsertPoint(right); auto& two = b.add(index, f.number(2)); b.branch(header);
+  index.addIncoming(one, left); index.addIncoming(two, right);
+  b.setInsertPoint(exit); auto& value = b.phi(f.i32);
+  value.addIncoming(f.number(99), a); value.addIncoming(index, header); b.ret(value);
+  std::vector<std::vector<std::uint64_t>> inputs;
+  std::vector<std::uint64_t> before;
+  for (unsigned flag = 0; flag < 4; ++flag)
+    for (unsigned n = 0; n < 15; ++n) {
+      inputs.push_back({flag & 1u, flag >> 1, n}); before.push_back(execute(fn, inputs.back()));
+    }
+  CHECK(run(f.module, "loop-simplify").executions[0].changed_loops == 3);
+  FunctionAnalysisManager analyses(f.module); const auto info = analyses.loopInfo(fn);
+  CHECK(info->loops().size() == 1 && info->loops()[0].simplified());
+  for (std::size_t i = 0; i < inputs.size(); ++i) CHECK(execute(fn, inputs[i]) == before[i]);
+  CHECK(!run(f.module, "loop-simplify").changed);
+}
 } // namespace
 
 int main() {
@@ -382,7 +412,8 @@ int main() {
       {"sroa escapes volatile and GEP bounds", sroaEscapesVolatileAndInvalidGep},
       {"postdomtree real virtual and infinite exits", postdominatorsExitsAndInfiniteRegions},
       {"loops nesting and invalidation", naturalLoopNesting},
-      {"loops self edge and irreducible cycle", naturalLoopSelfAndIrreducible}};
+      {"loops self edge and irreducible cycle", naturalLoopSelfAndIrreducible},
+      {"loop-simplify preheader latch exit phis", loopSimplifyEdgesAndPhis}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

@@ -147,6 +147,7 @@ public:
   // Generic mutation may temporarily invalidate IR; verify before consumption.
   void setOperand(std::size_t index, Value& value);
   void addIncoming(Value& value, BasicBlock& predecessor);
+  void setIncoming(const std::vector<std::pair<Value*, BasicBlock*>>& incoming);
 
 private:
   friend class Builder;

@@ -3,6 +3,7 @@
 #include "nvc/middle/Mem2Reg.h"
 #include "nvc/middle/DeadCode.h"
 #include "nvc/middle/MemoryOptimization.h"
+#include "nvc/middle/LoopOptimization.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -28,7 +29,7 @@ const std::vector<std::string_view>& PassManager::retainedNames() {
 const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
-      "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops"};
+      "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops", "loop-simplify"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -51,6 +52,10 @@ PipelineResult PassManager::run(ir::Module& module) const {
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "loop-simplify") {
+      for (const auto& function : module.functions())
+        execution.changed_loops += simplifyLoops(*function, analyses);
+      execution.changed = execution.changed_loops != 0;
     } else if (name == "loops") {
       for (const auto& function : module.functions())
         if (!function->isDeclaration()) analyses.loopInfo(*function);

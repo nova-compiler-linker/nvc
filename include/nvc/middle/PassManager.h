@@ -16,6 +16,7 @@ struct PassExecution {
   std::size_t removed_instructions = 0;
   std::size_t removed_functions = 0;
   std::size_t scalarized_allocas = 0;
+  std::size_t changed_loops = 0;
 };
 struct PipelineResult {
   bool changed = false;

@@ -27,7 +27,7 @@ target_link_libraries(nvc-ir-demo PRIVATE nvc_ir)
 add_library(nvc_middle STATIC
   lib/middle/Dominators.cpp lib/middle/Mem2Reg.cpp lib/middle/PassManager.cpp
   lib/middle/DeadCode.cpp lib/middle/MemoryAnalysis.cpp lib/middle/MemoryOptimization.cpp
-  lib/middle/PostDominators.cpp lib/middle/Loops.cpp)
+  lib/middle/PostDominators.cpp lib/middle/Loops.cpp lib/middle/LoopOptimization.cpp)
 target_link_libraries(nvc_middle PUBLIC nvc_ir)
 set_target_properties(nvc_middle PROPERTIES CXX_EXTENSIONS OFF)
 if(MSVC)
