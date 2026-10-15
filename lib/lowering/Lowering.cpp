@@ -50,6 +50,52 @@ private:
   struct Loop { BasicBlock* exit; BasicBlock* next; };
   std::map<std::uint32_t, Loop> loops_;
   Function* string_compare_ = nullptr;
+  Value* roots_ = nullptr;
+  bool managed_needed_ = false;
+  bool async_ = false, generator_ = false;
+  Value* frame_ = nullptr;
+  std::size_t frame_bytes_ = 16, result_offset_ = 16;
+  std::vector<std::pair<unsigned, BasicBlock*>> states_;
+  std::map<std::uint32_t, std::size_t> parameter_offsets_;
+  std::map<const Value*, std::size_t> spill_offsets_;
+  std::map<std::uint32_t, Value*> loop_streams_;
+  struct ScopeExit { std::uint32_t id; Value* handle; };
+  std::vector<ScopeExit> scope_stack_;
+  std::map<std::uint32_t, Value*> scope_handles_;
+  std::map<std::uint32_t, std::size_t> loop_depths_;
+  struct ClassLayout { std::size_t size = 8, alignment = 8, end = 8; std::map<std::uint32_t, std::size_t> fields; std::vector<std::uint32_t> methods; std::vector<std::size_t> pointers{0}; };
+  std::map<std::uint32_t, ClassLayout> classes_;
+  std::set<std::uint32_t> building_classes_;
+  Value& rt(const std::string& name, const Type& result, const std::vector<Value*>& args);
+  std::size_t sizeOf(const Type& type);
+  std::size_t valueSize(ast::TypeId type);
+  std::size_t valueAlign(ast::TypeId type);
+  ClassLayout& classLayout(ast::DeclId id);
+  void rootsEnter();
+  void rootsLeave();
+  void rootValue(Value& value);
+  Value& heap(std::size_t bytes, std::size_t alignment, const std::vector<std::size_t>& pointers, std::size_t stride = 0, std::size_t repeat = 1);
+  Value& offset(Value& address, std::size_t bytes);
+  Value& readAt(Value& address, std::size_t bytes, const Type& type);
+  void writeAt(Value& address, std::size_t bytes, Value& value);
+  Value& objectValue(ast::ExprId id);
+  void installVtable(Value& object, ast::DeclId id);
+  void initializeFields(ast::DeclId id);
+  Value* construct(const ast::ConstructExpr& expression);
+  const Type& arrayType() { return context().structureType({&context().pointerType(), &context().pointerType()}); }
+  Value& assembleArray(Value& data, Value& shape);
+  Value& arrayPart(Value& value, unsigned index);
+  Value& shapeValue(Value& shape, std::size_t index);
+  Value* arrayLiteral(const ast::ArrayLiteral& literal, ast::TypeId type);
+  Value* arrayIndex(const ast::IndexExpr& index);
+  void exitScopes(std::size_t depth);
+  void suspendOn(Value& ready);
+  Value* awaitTask(const ast::AwaitExpr& expression, ast::TypeId result);
+  void lowerAsync(ast::DeclId id);
+  void spillFrame(Function& function, std::vector<std::size_t>& pointers);
+  std::size_t reserveFrame(const Type& type);
+  void finishTask(Value* result);
+
   const ast::NodeHeader* current_ = nullptr;
 
   Context& context() { return *output_.context; }
@@ -148,10 +194,15 @@ const Type& Lowerer::type(ast::TypeId id) {
   case ast::BuiltinKind::Float: result = &context().doubleType(); break;
   case ast::BuiltinKind::String: result = &stringType(); break;
   }
-  if (!result) fail("lowering_runtime_abi", "object/array/task/stream storage protocol is not defined by the selected Runtime ABI");
+  if (!result) {
+    const auto& semantic = semanticType(id);
+    if (std::holds_alternative<ast::ClassType>(semantic) || std::holds_alternative<ast::TaskType>(semantic) || std::holds_alternative<ast::StreamType>(semantic)) result = &context().pointerType();
+    else result = &arrayType();
+  }
   types_[id.value] = result; return *result;
 }
 Instruction& Lowerer::mark(Instruction& instruction) {
+  if (instruction.opcode() == Opcode::Load || instruction.opcode() == Opcode::Store) instruction.setAlignment(1);
   auto source = position(current_);
   if (!source.file.empty()) instruction.setSourceLocation({source.file, static_cast<unsigned>(source.line), static_cast<unsigned>(source.column)});
   return instruction;
@@ -323,7 +374,13 @@ std::string Lowerer::typeEncoding(ast::TypeId id) {
     static const char* codes[] = {"v", "b", "c", "i", "f", "s"};
     return codes[static_cast<unsigned>(b->kind)];
   }
-  fail("lowering_runtime_abi", "non-scalar symbol encoding requires a resolved object ABI");
+  if (std::holds_alternative<ast::FixedArrayType>(semanticType(id)) || std::holds_alternative<ast::ArrayParameterType>(semanticType(id))) return "a";
+  if (const auto* c = std::get_if<ast::ClassType>(&semanticType(id))) {
+    const auto& d = declaration(c->declaration); const auto& m = lookup(unit_.modules, d.module, "class module");
+    auto full = m.package_name + "::" + m.module_name + "::" + d.name;
+    return "C" + std::to_string(full.size()) + full;
+  }
+  fail("lowering_invalid_ast", "task/stream types cannot appear in a function signature");
 }
 std::string Lowerer::symbol(ast::DeclId id) {
   const auto& d = declaration(id); const auto& f = function(id);
@@ -366,9 +423,9 @@ void Lowerer::declareFunctions() {
     const auto& d = unit_.declarations[i-1]; current_ = &d.node;
     const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); if (!f || f->builtin != ast::BuiltinOperation::None) continue;
     const bool define = primary_.count(d.module.value) && f->body.has_value();
-    if (f->execution != ast::ExecutionKind::Sync) fail("lowering_runtime_abi", "task creation, suspended-frame roots and resume ABI are not specified in the selected runtime profile");
-    if (f->is_constructor || f->self_parameter) fail("lowering_runtime_abi", "class allocation/GC ABI is not specified in the selected runtime profile");
+
     std::vector<const Type*> parameters;
+    if (f->self_parameter) parameters.push_back(&context().pointerType());
     for (auto p : f->parameters) {
       const auto& v = variable(p);
       const bool address = v.binding != ast::BindingMode::Value ||
@@ -377,7 +434,7 @@ void Lowerer::declareFunctions() {
     }
     if (f->linkage == ast::Linkage::ImportedNative && builtin(f->result.type, ast::BuiltinKind::String))
       fail("lowering_runtime_abi", "native string result ownership protocol is not specified");
-    const auto& result = f->result.mode == ast::ResultMode::Value ? type(f->result.type) : context().pointerType();
+    const auto& result = f->execution != ast::ExecutionKind::Sync ? context().pointerType() : f->result.mode == ast::ResultMode::Value ? type(f->result.type) : context().pointerType();
     auto& ir_function = module().addFunction(symbol({i}), result, parameters, !define,
       define && f->linkage == ast::Linkage::Internal ? ir::Linkage::Internal : ir::Linkage::External);
     functions_[i] = &ir_function;
@@ -405,28 +462,34 @@ void Lowerer::local(ast::DeclId id) {
   }
 }
 void Lowerer::lowerFunction(ast::DeclId id) {
+  if (function(id).execution != ast::ExecutionKind::Sync) { lowerAsync(id); return; }
   function_id_ = id.value; function_ = functions_.at(id.value); block_ = &function_->addBlock();
-  slots_.clear(); loops_.clear();
+  rootsEnter();
+  slots_.clear(); loops_.clear(); scope_handles_.clear(); scope_stack_.clear();
   const auto& f = function(id);
+  if (f.self_parameter) { auto& self = slot(context().pointerType()); builder().store(function_->argument(0), self); slots_[f.self_parameter->value] = &self; }
   for (std::size_t i = 0; i < f.parameters.size(); ++i) {
     const auto pid = f.parameters[i]; const auto& v = variable(pid);
-    if (v.binding != ast::BindingMode::Value) slots_[pid.value] = &function_->argument(i);
+    if (v.binding != ast::BindingMode::Value) slots_[pid.value] = &function_->argument(i + (f.self_parameter ? 1 : 0));
     else {
       auto& address = slot(type(v.type)); slots_[pid.value] = &address;
       if (f.linkage == ast::Linkage::ImportedNative && builtin(v.type, ast::BuiltinKind::String))
-        builder().store(builder().load(stringType(), function_->argument(i)), address);
-      else builder().store(function_->argument(i), address);
+        builder().store(builder().load(stringType(), function_->argument(i + (f.self_parameter ? 1 : 0))), address);
+      else builder().store(function_->argument(i + (f.self_parameter ? 1 : 0)), address);
     }
   }
   (void)emit(*f.body);
   if (!block_->terminated()) {
     if (!function_->returnType().isVoid()) fail("lowering_invalid_ast", "non-void function has a reachable fallthrough");
-    builder().retVoid();
+    rootsLeave(); builder().retVoid();
   }
   function_ = nullptr; block_ = nullptr; function_id_ = 0;
 }
 LoweredModule Lowerer::run() {
-  validate(); declareFunctions();
+  validate();
+  for (const auto& t : unit_.types) if (!std::holds_alternative<ast::BuiltinType>(t)) managed_needed_ = true;
+  for (const auto& d : unit_.declarations) if (const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); f && f->execution != ast::ExecutionKind::Sync) managed_needed_ = true;
+  declareFunctions();
   // Global values are compile-time constants; evaluating mutable initializers at
   // module-load time would silently change Nova semantics.
   for (std::uint32_t i = 1; i <= unit_.declarations.size(); ++i) {
@@ -545,6 +608,7 @@ Value* Lowerer::emit(ast::ExprId id) {
     }
     if (e.info.completion == ast::Completion::NoNormalCompletion) fail("lowering_invalid_ast", "NoNormalCompletion expression unexpectedly falls through");
   }
+  if (result && !block_->terminated()) rootValue(*result);
   active_expr_.erase(id.value); current_ = previous; return result;
 }
 Value* Lowerer::emitPayload(const ast::Expr& e) {
@@ -646,7 +710,20 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
         guard(invalid, "NOVA-R-CONVERSION", options_.runtime.conversion_code);
         return &mark(builder().cast(Opcode::FPToSI, value, context().intType(32)));
       }
-      case ast::ConversionKind::DerivedToBase: fail("lowering_runtime_abi", "class layout ABI is not selected");
+      case ast::ConversionKind::DerivedToBase: {
+        const auto* from = std::get_if<ast::ClassType>(&semanticType(source_type));
+        const auto* to = std::get_if<ast::ClassType>(&semanticType(e.info.type));
+        if (!from || !to || n.origin != ast::ConversionOrigin::Implicit) break;
+        auto id = from->declaration;
+        std::set<std::uint32_t> seen;
+        while (id.value != to->declaration.value) {
+          if (!seen.insert(id.value).second) fail("lowering_invalid_ast", "class base cycle");
+          const auto* c = std::get_if<ast::ClassDecl>(&declaration(id).payload);
+          if (!c || !c->base) fail("lowering_invalid_ast", "invalid derived-to-base conversion");
+          id = c->base->declaration;
+        }
+        return &value;
+      }
       }
       fail("lowering_invalid_ast", "conversion kind/type mismatch");
     },
@@ -671,7 +748,8 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
     },
     [&](const ast::CallExpr& n) -> Value* { return lowerCall(n); },
     [&](const ast::IndexExpr& n) -> Value* {
-      if (!builtin(expression(n.object).info.type, ast::BuiltinKind::String) || n.indices.size() != 1 || e.info.access.may_write_place)
+      if (!builtin(expression(n.object).info.type, ast::BuiltinKind::String)) return arrayIndex(n);
+      if (n.indices.size() != 1 || e.info.access.may_write_place)
         fail("lowering_runtime_abi", "array shape/element layout ABI is not selected, or invalid string index");
       auto* object = emit(n.object); if (block_->terminated()) return nullptr;
       Value* string = object;
@@ -703,10 +781,16 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
     [&](const ast::BlockExpr& n) -> Value* { return lowerBlock(n); },
     [&](const ast::IfExpr& n) -> Value* { return lowerIf(n, e.info); },
     [&](const ast::MatchExpr& n) -> Value* { return lowerMatch(n, e.info); },
-    [&](const ast::ConstructExpr&) -> Value* { fail("lowering_runtime_abi", "object allocation/GC root ABI is not specified"); },
-    [&](const ast::FieldExpr&) -> Value* { fail("lowering_runtime_abi", "object layout/import metadata ABI is not selected"); },
-    [&](const ast::ArrayLiteral&) -> Value* { fail("lowering_runtime_abi", "array allocation/shape/GC ABI is not specified"); },
-    [&](const ast::AwaitExpr&) -> Value* { fail("lowering_runtime_abi", "task frame/await ABI is not specified"); }
+    [&](const ast::ConstructExpr& n) -> Value* { return construct(n); },
+    [&](const ast::FieldExpr& n) -> Value* {
+      auto& object = objectValue(n.object);
+      const auto& field = declaration(n.field); if (!field.owner_class) fail("lowering_invalid_ast", "field has no owning class");
+      auto& layout = classLayout(*field.owner_class); auto found = layout.fields.find(n.field.value);
+      if (found == layout.fields.end()) fail("lowering_invalid_ast", "instance field missing from class layout");
+      return &offset(object, found->second);
+    },
+    [&](const ast::ArrayLiteral& n) -> Value* { return arrayLiteral(n, e.info.type); },
+    [&](const ast::AwaitExpr& n) -> Value* { return awaitTask(n, e.info.type); }
   }, e.payload);
 }
 
@@ -842,8 +926,29 @@ void Lowerer::lowerWhile(ast::StmtId id, const ast::WhileStmt& n) {
 void Lowerer::lowerRange(ast::StmtId id, const ast::ForRangeStmt& n) {
   // The AST contract explicitly leaves terminal internal-advance semantics open.
   // A concrete implementation must not choose trap vs wider progression silently.
-  (void)id; (void)n;
-  fail("lowering_pending", "ForRangeStmt: terminal induction overflow policy (AST contract P03) needs an explicit implementation choice");
+  if (!options_.wide_range_induction) fail("lowering_pending", "ForRangeStmt: explicitly select wide_range_induction to resolve contract P03");
+  if (!builtin(expression(n.start).info.type, ast::BuiltinKind::Int) || !builtin(expression(n.stop).info.type, ast::BuiltinKind::Int) || !builtin(expression(n.step).info.type, ast::BuiltinKind::Int)) fail("lowering_invalid_ast", "range arguments must be int");
+  auto* start = emit(n.start); if (block_->terminated()) return;
+  auto* stop = emit(n.stop); if (block_->terminated()) return;
+  auto* step = emit(n.step); if (block_->terminated()) return;
+  if (step->kind() == ValueKind::ConstantInt && static_cast<ConstantInt*>(step)->bits() == 0) fail("nova_zero_step", "NOVA-R-ZERO-STEP: constant zero range step");
+  auto& zero = builder().compare(Predicate::EQ, *step, integer(32, 0)); guard(zero, "NOVA-R-ZERO-STEP", options_.runtime.zero_step_code);
+  auto& first = builder().cast(Opcode::SExt, *start, context().intType(64));
+  auto& last = builder().cast(Opcode::SExt, *stop, context().intType(64));
+  auto& increment = builder().cast(Opcode::SExt, *step, context().intType(64));
+  auto& cursor = slot(context().intType(64)); builder().store(first, cursor);
+  auto& variable_slot = slot(context().intType(32)); slots_[n.variable.value] = &variable_slot;
+  auto& test = function_->addBlock(); auto& body = function_->addBlock(); auto& advance = function_->addBlock(); auto& exit = function_->addBlock();
+  builder().branch(test); block_ = &test;
+  auto& current = builder().load(context().intType(64), cursor);
+  auto& positive = builder().compare(Predicate::SGT, increment, integer(64, 0));
+  auto& ascending = builder().compare(Predicate::SLT, current, last); auto& descending = builder().compare(Predicate::SGT, current, last);
+  auto& continues = builder().select(positive, ascending, descending); builder().conditionalBranch(continues, body, exit);
+  block_ = &body; auto& element = builder().cast(Opcode::Trunc, current, context().intType(32)); builder().store(element, variable_slot);
+  loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size();
+  (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
+  block_ = &advance; auto& next = builder().add(current, increment); builder().store(next, cursor); builder().branch(test);
+  loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
 void Lowerer::lowerEach(ast::StmtId id, const ast::ForEachStmt& n) {
   if ((n.kind != ast::IterableKind::String && n.kind != ast::IterableKind::StringSlice) || !builtin(variable(n.variable).type, ast::BuiltinKind::Char))
@@ -891,6 +996,8 @@ void Lowerer::emit(ast::StmtId id) {
   }, s.payload);
   active_stmt_.erase(id.value); current_ = previous;
 }
+#include "Managed.inc"
+#include "Async.inc"
 } // namespace
 
 Result<LoweredModule> lower(const ast::TranslationUnit& unit, const LoweringOptions& options) {
