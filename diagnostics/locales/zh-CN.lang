@@ -30,3 +30,4 @@ ir_use_def_mismatch=IR 使用与定义记录不一致：%0
 ir_entry_predecessor=IR 入口块存在前驱：%0
 demo.type_mismatch=无法将“%0”转换为“%1”
 demo.previous=先前的声明位于此处
+source_unavailable=源位置与已登记的源码不一致，已省略源码片段

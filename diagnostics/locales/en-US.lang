@@ -30,3 +30,4 @@ ir_use_def_mismatch=%0
 ir_entry_predecessor=%0
 demo.type_mismatch=cannot convert '%0' to '%1'
 demo.previous=previous declaration is here
+source_unavailable=source coordinates do not match the registered buffer; source excerpt omitted

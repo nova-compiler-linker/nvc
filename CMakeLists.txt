@@ -45,6 +45,7 @@ add_executable(nvc-pass-demo tools/pass_demo.cpp)
 target_link_libraries(nvc-pass-demo PRIVATE nvc_middle)
 
 include(CTest)
+add_subdirectory(diagnostics)
 if(BUILD_TESTING)
   add_executable(nvc-ir-tests tests/middle/ir_test.cpp)
   target_link_libraries(nvc-ir-tests PRIVATE nvc_ir)
@@ -60,6 +61,7 @@ if(BUILD_TESTING)
   add_custom_target(check
     COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure
     DEPENDS nvc-ir-tests nvc-pass-tests nvc-optimization-tests nvc-pass-demo
+            nvc-diagnostics-tests nvc-diagnostics-middle-tests
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     USES_TERMINAL)
 endif()

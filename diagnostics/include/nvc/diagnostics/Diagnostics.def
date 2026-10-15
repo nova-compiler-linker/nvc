@@ -2,6 +2,7 @@
 NVC_DIAGNOSTIC(unhandled_exception, Error, "pipeline", "", "stage failed: %0")
 NVC_DIAGNOSTIC(external_failure, Error, "external", "", "%0")
 NVC_DIAGNOSTIC(error_limit, Fatal, "driver", "", "too many errors emitted, stopping now")
+NVC_DIAGNOSTIC(source_unavailable, Note, "source", "", "source coordinates do not match the registered buffer; source excerpt omitted")
 NVC_DIAGNOSTIC(ir_empty_definition, Error, "ir-verifier", "", "%0")
 NVC_DIAGNOSTIC(ir_missing_terminator, Error, "ir-verifier", "", "%0")
 NVC_DIAGNOSTIC(ir_terminator_position, Error, "ir-verifier", "", "%0")
