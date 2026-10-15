@@ -131,6 +131,82 @@ void jsonRange(std::ostream& out, const LocatedRange& range) {
 }
 } // namespace
 
+Catalog Catalog::load(std::istream& input) {
+  Catalog catalog;
+  std::string line;
+  std::size_t number = 0;
+  while (std::getline(input, line)) {
+    ++number;
+    if (number == 1 && line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const auto begin = line.find_first_not_of(" \t");
+    if (begin == std::string::npos || line[begin] == '#') continue;
+    auto equal = line.find('=', begin);
+    if (equal == std::string::npos)
+      throw std::invalid_argument("language pack line " + std::to_string(number) + ": expected key=value");
+    auto key = line.substr(begin, equal-begin);
+    auto last = key.find_last_not_of(" \t");
+    if (last != std::string::npos) key.resize(last+1);
+    std::string value;
+    for (std::size_t i = equal+1; i < line.size(); ++i) {
+      if (line[i] != '\\') { value += line[i]; continue; }
+      if (++i == line.size()) throw std::invalid_argument("trailing escape in language pack");
+      switch (line[i]) {
+      case 'n': value += '\n'; break;
+      case 'r': value += '\r'; break;
+      case 't': value += '\t'; break;
+      case '\\': value += '\\'; break;
+      default: throw std::invalid_argument("unsupported language pack escape");
+      }
+    }
+    catalog.add(std::move(key), std::move(value));
+  }
+  if (input.bad() || (!input.eof() && input.fail())) throw std::runtime_error("cannot read language pack");
+  return catalog;
+}
+void Catalog::add(std::string key, std::string value) {
+  if (!identifier(key)) throw std::invalid_argument("invalid language pack key");
+  for (std::size_t i = 0; i < value.size();) {
+    auto rune = decode(value, i);
+    if (!rune.valid) throw std::invalid_argument("language pack is not valid UTF-8");
+    i += rune.bytes;
+  }
+  parse(value);
+  if (!messages_.emplace(std::move(key), std::move(value)).second)
+    throw std::invalid_argument("duplicate language pack key");
+}
+std::string Catalog::format(std::string_view key, std::string_view fallback,
+                            const std::vector<std::string>& arguments) const {
+  const auto baseline = parse(fallback);
+  auto it = messages_.find(key);
+  const auto tokens = it == messages_.end() ? baseline : parse(it->second);
+  std::set<std::size_t> expected, actual;
+  for (const auto& token : baseline) if (token.argument) expected.insert(token.index);
+  for (const auto& token : tokens) if (token.argument) actual.insert(token.index);
+  if (expected != actual) throw std::invalid_argument("translation argument mismatch: " + std::string(key));
+  std::string out;
+  std::vector<bool> used(arguments.size(), false);
+  for (const auto& token : tokens) {
+    if (!token.argument) out += token.text;
+    else {
+      if (token.index >= arguments.size()) throw std::invalid_argument("missing translated diagnostic argument");
+      out += arguments[token.index]; used[token.index] = true;
+    }
+  }
+  if (std::find(used.begin(), used.end(), false) != used.end())
+    throw std::invalid_argument("unused translated diagnostic argument");
+  return out;
+}
+std::string Catalog::render(const Diagnostic& diagnostic) const {
+  // External already-formatted text is passed through, never parsed as a format.
+  if (diagnostic.format.empty()) return diagnostic.message;
+  return format(diagnostic.id, diagnostic.format, diagnostic.arguments);
+}
+
+std::string Catalog::render(const Note& note) const {
+  return note.format.empty() ? note.message : format(note.id, note.format, note.arguments);
+}
+
 const char* levelName(Level level) noexcept {
   switch (level) {
   case Level::Ignored: return "ignored";
@@ -220,7 +296,15 @@ DiagnosticBuilder& DiagnosticBuilder::fix(FixIt fix) {
   validateRange(fix.range); diagnostic_.fixes.push_back(std::move(fix)); return *this;
 }
 DiagnosticBuilder& DiagnosticBuilder::note(std::string message, Position location) {
-  diagnostic_.notes.push_back({std::move(message), std::move(location)}); return *this;
+  diagnostic_.notes.push_back({std::move(message), std::move(location), {}, {}, {}}); return *this;
+}
+DiagnosticBuilder& DiagnosticBuilder::note(Diagnostic diagnostic) {
+  if (diagnostic.level != Level::Note || !diagnostic.notes.empty() || !diagnostic.fixes.empty() ||
+      !diagnostic.ranges.empty() || !diagnostic.context.empty())
+    throw std::invalid_argument("associated note must be a plain note diagnostic");
+  diagnostic_.notes.push_back({std::move(diagnostic.message), std::move(diagnostic.location),
+    std::move(diagnostic.id), std::move(diagnostic.format), std::move(diagnostic.arguments)});
+  return *this;
 }
 DiagnosticBuilder& DiagnosticBuilder::context(Frame frame) {
   diagnostic_.context.push_back(std::move(frame)); return *this;
@@ -303,7 +387,7 @@ void TextConsumer::handle(const Diagnostic& diagnostic) {
   if (!diagnostic.group.empty()) suffix += ", -W" + escaped(diagnostic.group);
   suffix += ']';
   message(diagnostic.location, diagnostic.level, catalog_.render(diagnostic), suffix, diagnostic.ranges);
-  for (const auto& note : diagnostic.notes) message(note.location, Level::Note, note.message, {});
+  for (const auto& note : diagnostic.notes) message(note.location, Level::Note, catalog_.render(note), {});
   for (const auto& fix : diagnostic.fixes) {
     std::string action = catalog_.format("ui.fix.replace", "replace range with '%0'", {fix.replacement});
     if (fix.range.begin.line == fix.range.end.line && fix.range.begin.column == fix.range.end.column)
@@ -330,7 +414,7 @@ void JsonConsumer::handle(const Diagnostic& d) {
   output_ << "],\"notes\":[";
   for (std::size_t i = 0; i < d.notes.size(); ++i) {
     if (i) output_ << ',';
-    output_ << "{\"message\":" << quote(d.notes[i].message) << ",\"location\":";
+    output_ << "{\"message\":" << quote(catalog_.render(d.notes[i])) << ",\"location\":";
     jsonPosition(output_, d.notes[i].location); output_ << '}';
   }
   output_ << "],\"context\":[";

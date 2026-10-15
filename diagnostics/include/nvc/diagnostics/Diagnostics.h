@@ -68,7 +68,12 @@ private:
   std::map<std::string, Definition, std::less<>> definitions_;
 };
 
-struct Note { std::string message; Position location; };
+struct Note {
+  std::string message;
+  Position location;
+  std::string id, format;
+  std::vector<std::string> arguments;
+};
 struct Frame { std::string kind, name; Position location; };
 struct Diagnostic {
   std::string id;
@@ -93,6 +98,7 @@ public:
   std::string format(std::string_view key, std::string_view fallback,
                      const std::vector<std::string>& arguments = {}) const;
   std::string render(const Diagnostic& diagnostic) const;
+  std::string render(const Note& note) const;
 private:
   std::map<std::string, std::string, std::less<>> messages_;
 };
@@ -111,6 +117,7 @@ public:
   DiagnosticBuilder& range(LocatedRange range);
   DiagnosticBuilder& fix(FixIt fix);
   DiagnosticBuilder& note(std::string message, Position location = {});
+  DiagnosticBuilder& note(Diagnostic diagnostic);
   DiagnosticBuilder& context(Frame frame);
   Diagnostic build() const;
 private:
