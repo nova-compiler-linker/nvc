@@ -91,4 +91,47 @@ std::size_t propagateInterproceduralConstants(Module& module, FunctionAnalysisMa
     if (round == 0) return rewritten;
   }
 }
+std::size_t inlineSmallFunctions(Module& module, ModuleAnalysisManager& analyses) {
+  std::size_t inlined = 0;
+  while (true) {
+    const auto graph = analyses.callGraph();
+    Instruction* selected = nullptr; Function* callee = nullptr;
+    for (const auto& caller : module.functions()) {
+      std::size_t size = 0;
+      for (const auto& block : caller->blocks()) size += block->instructions().size();
+      for (const auto& block : caller->blocks()) {
+        for (const auto& instruction : block->instructions()) {
+          if (instruction->opcode() != Opcode::Call) continue;
+          auto& candidate = static_cast<Function&>(instruction->operand(0));
+          if (&candidate == caller.get() || candidate.isDeclaration() || candidate.linkage() != Linkage::Internal ||
+              candidate.blocks().size() != 1 || graph->recursive(candidate)) continue;
+          const auto& body = candidate.blocks()[0]->instructions();
+          if (body.size() > 32 || size + body.size() > 256 || body.back()->opcode() != Opcode::Ret) continue;
+          bool supported = true;
+          for (const auto& operation : body)
+            if (operation->opcode() == Opcode::Alloca || operation->opcode() == Opcode::Phi) supported = false;
+          if (supported) { selected = instruction.get(); callee = &candidate; break; }
+        }
+        if (selected) break;
+      }
+      if (selected) break;
+    }
+    if (!selected) return inlined;
+    std::map<Value*, Value*> values;
+    for (std::size_t i = 0; i < callee->arguments().size(); ++i) values[&callee->argument(i)] = &selected->operand(i + 1);
+    auto mapped = [&](Value& value) -> Value& {
+      const auto found = values.find(&value); return found == values.end() ? value : *found->second;
+    };
+    for (const auto& instruction : callee->blocks()[0]->instructions()) {
+      if (instruction->opcode() == Opcode::Ret) {
+        if (instruction->operandCount()) selected->replaceAllUsesWith(mapped(instruction->operand(0)));
+        break;
+      }
+      std::vector<Value*> operands;
+      for (std::size_t i = 0; i < instruction->operandCount(); ++i) operands.push_back(&mapped(instruction->operand(i)));
+      values[instruction.get()] = &selected->block().cloneBefore(*selected, *instruction, operands);
+    }
+    selected->block().erase(*selected); ++inlined;
+  }
+}
 } // namespace nvc::middle

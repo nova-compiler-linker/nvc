@@ -34,7 +34,7 @@ const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
       "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops", "loop-simplify", "loop-rotate",
-      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp"};
+      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -58,6 +58,9 @@ PipelineResult PassManager::run(ir::Module& module) const {
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "inline") {
+      execution.rewritten_instructions = inlineSmallFunctions(module, module_analyses);
+      execution.changed = execution.rewritten_instructions != 0;
     } else if (name == "ipsccp") {
       execution.rewritten_instructions = propagateInterproceduralConstants(module, analyses, module_analyses);
       execution.changed = execution.rewritten_instructions != 0;

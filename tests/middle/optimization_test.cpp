@@ -715,6 +715,28 @@ void ipsccpPreservesPublicParameters() {
   b.setInsertPoint(caller.addBlock()); b.ret(b.call(public_fn, {&f.number(7)}));
   CHECK(!run(f.module, "ipsccp").changed && !public_fn.argument(0).uses().empty());
 }
+void inlinePreservesEvaluationAndPublicCalls() {
+  Fixture f;
+  auto& effect = f.module.addFunction("effect", f.i32, {&f.i32}, true);
+  auto& callee = f.module.addFunction("callee", f.i32, {&f.i32}, false, Linkage::Internal);
+  auto& public_fn = f.module.addFunction("public", f.i32, {&f.i32});
+  auto& caller = f.module.addFunction("entry", f.i32, {&f.i32});
+  Builder b(callee.addBlock()); auto& inside = b.call(effect, {&callee.argument(0)}); b.ret(b.add(inside, f.number(3)));
+  b.setInsertPoint(public_fn.addBlock()); b.ret(public_fn.argument(0));
+  b.setInsertPoint(caller.addBlock()); auto& argument = b.call(effect, {&caller.argument(0)});
+  auto& value = b.call(callee, {&argument}); b.ret(b.call(public_fn, {&value}));
+  std::vector<std::uint64_t> trace;
+  nvc::test::CallHandler handler;
+  handler = [&](const Function& function, const std::vector<std::uint64_t>& args) -> std::uint64_t {
+    if (!function.isDeclaration()) return execute(function, args, handler);
+    trace.push_back(args.at(0)); return args.at(0) + 1;
+  };
+  const auto before = execute(caller, {19}, handler); const auto before_trace = trace; trace.clear();
+  CHECK(run(f.module, "inline").executions[0].rewritten_instructions == 1);
+  CHECK(execute(caller, {19}, handler) == before && trace == before_trace);
+  CHECK(count(caller, Opcode::Call) == 3); // Argument, inlined effect, public call.
+  CHECK(!run(f.module, "inline").changed);
+}
 } // namespace
 
 int main() {
@@ -754,7 +776,8 @@ int main() {
       {"basiccg recursion address exposure and invalidation", callGraphRecursionAndEscapes},
       {"function-attrs effects and module invalidation", functionAttributesEffectsAndInvalidation},
       {"ipsccp arguments returns and observable calls", ipsccpConstantsAndObservableCalls},
-      {"ipsccp public parameters remain unknown", ipsccpPreservesPublicParameters}};
+      {"ipsccp public parameters remain unknown", ipsccpPreservesPublicParameters},
+      {"inline evaluation order effects and public boundary", inlinePreservesEvaluationAndPublicCalls}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
