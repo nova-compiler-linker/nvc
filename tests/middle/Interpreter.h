@@ -114,6 +114,7 @@ inline std::uint64_t execute(const Function& function, const std::vector<std::ui
         break;
       }
       case Opcode::Unreachable: throw std::runtime_error("test executed unreachable");
+      default: throw std::runtime_error("operation outside scalar test interpreter subset");
       }
     }
     require(next != nullptr);

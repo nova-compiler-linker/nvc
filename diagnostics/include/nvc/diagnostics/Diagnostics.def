@@ -17,3 +17,12 @@ NVC_DIAGNOSTIC(ir_entry_predecessor_category, Error, "ir-verifier", "", "%0")
 #define NVC_VERIFIER_MESSAGE(symbol, text) NVC_DIAGNOSTIC(symbol, Error, "ir-verifier", "", text)
 #include "nvc/diagnostics/VerifierMessages.def"
 #undef NVC_VERIFIER_MESSAGE
+
+NVC_DIAGNOSTIC(lowering_invalid_ast, Error, "lowering", "", "invalid Typed AST: %0")
+NVC_DIAGNOSTIC(lowering_runtime_abi, Error, "lowering", "", "missing or inconsistent Runtime ABI: %0")
+NVC_DIAGNOSTIC(lowering_target, Error, "lowering", "", "invalid backend target: %0")
+NVC_DIAGNOSTIC(lowering_pending, Error, "lowering", "", "unresolved specification/interface decision: %0")
+NVC_DIAGNOSTIC(lowering_capability, Error, "lowering", "", "unsupported lowering operation: %0")
+NVC_DIAGNOSTIC(lowering_capacity, Error, "lowering", "", "lowering capacity exceeded: %0")
+NVC_DIAGNOSTIC(lowering_invalid_ir, Error, "lowering", "", "lowering produced invalid IR: %0")
+NVC_DIAGNOSTIC(nova_integer_overflow, Error, "nova-runtime-check", "", "%0")
