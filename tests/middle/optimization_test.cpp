@@ -616,6 +616,25 @@ void sccpExecutableEdgesAndLoopLattice() {
   for (unsigned n = 0; n < 20; ++n) CHECK(execute(loop_fn, {n}) == n);
   CHECK(count(loop_fn, Opcode::Phi) == 1);
 }
+void gvnDominanceAndMemoryBarriers() {
+  Fixture f;
+  auto& effect = f.module.addFunction("effect", f.context.voidType(), {}, true);
+  auto& fn = f.module.addFunction("numbering", f.i32, {&f.i1, &f.i32});
+  auto& entry = fn.addBlock(); auto& yes = fn.addBlock(); auto& no = fn.addBlock(); auto& merge = fn.addBlock();
+  Builder b(entry); b.add(fn.argument(1), f.number(1)); b.conditionalBranch(fn.argument(0), yes, no);
+  b.setInsertPoint(yes); auto& a = b.add(f.number(1), fn.argument(1)); b.branch(merge);
+  b.setInsertPoint(no); auto& c = b.add(fn.argument(1), f.number(1)); b.branch(merge);
+  b.setInsertPoint(merge); auto& phi = b.phi(f.i32); phi.addIncoming(a, yes); phi.addIncoming(c, no);
+  auto& slot = b.allocate(f.i32); b.store(phi, slot);
+  auto& read = b.load(f.i32, slot); b.call(effect, {}); auto& after_call = b.load(f.i32, slot);
+  b.ret(b.add(read, after_call));
+  auto handler = [](const Function&, const std::vector<std::uint64_t>&) { return 0; };
+  const auto expected = execute(fn, {0, 19}, handler);
+  CHECK(run(f.module, "gvn").changed);
+  CHECK(count(fn, Opcode::Load) == 1 && count(fn, Opcode::Call) == 1);
+  CHECK(execute(fn, {0, 19}, handler) == expected && execute(fn, {1, 19}, handler) == expected);
+  CHECK(!run(f.module, "gvn").changed);
+}
 } // namespace
 
 int main() {
@@ -649,7 +668,8 @@ int main() {
       {"loop-unroll bounded counts calls and parallel phis", unrollConstantsAndObservableCalls},
       {"instcombine integer widths and identities", instcombineIntegerIdentities},
       {"simplifycfg dead edges and block merging", simplifyCfgDeadEdgesAndMerging},
-      {"sccp executable edges and loop lattice", sccpExecutableEdgesAndLoopLattice}};
+      {"sccp executable edges and loop lattice", sccpExecutableEdgesAndLoopLattice},
+      {"gvn dominance store forwarding and call barrier", gvnDominanceAndMemoryBarriers}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
