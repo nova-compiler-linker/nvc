@@ -15,6 +15,7 @@ void Lowerer::suspendOn(Value& ready) {
 }
 void Lowerer::exitScopes(std::size_t depth) {
   if (!async_) return;
+  for (std::size_t i = scope_stack_.size(); i > depth; --i) (void)rt("scope_prepare_close", context().voidType(), {scope_stack_[i-1].handle});
   for (std::size_t i = scope_stack_.size(); i > depth; --i) {
     auto& ready = rt("scope_close", context().intType(1), {scope_stack_[i-1].handle, frame_});
     suspendOn(ready);
@@ -142,6 +143,10 @@ void Lowerer::lowerAsync(ast::DeclId id) {
     block_ = cancel;
     // Each close operation is idempotent; null means the scope was not entered.
     // On repeated abandonment resumes, closed scopes finish immediately.
+    for (auto it = scope_handles_.rbegin(); it != scope_handles_.rend(); ++it) {
+      auto& handle = readAt(*frame_, spill_offsets_.at(it->second), context().pointerType());
+      (void)rt("scope_prepare_close", context().voidType(), {&handle});
+    }
     for (auto it = scope_handles_.rbegin(); it != scope_handles_.rend(); ++it) {
       auto& handle = readAt(*frame_, spill_offsets_.at(it->second), context().pointerType());
       auto& ready = rt("scope_close", context().intType(1), {&handle, frame_});
