@@ -1,0 +1,54 @@
+#pragma once
+
+#include "nvc/diagnostics/Diagnostics.h"
+#include "nvc/ir/IR.h"
+#include "nvc/lowering/TypedAST.h"
+
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace nvc::lowering {
+inline constexpr const char* semanticBaseline = "nova-2.0-2026-10-15";
+
+// The concrete ABI bridge is explicit and versioned. The fifth-chapter trap
+// symbol is adopted, but its conflicting inline string layout is not.
+struct RuntimeABI {
+  std::string version = "nova-spec5-trap-bridge-v1";
+  std::string trap_symbol = "__nova_trap";
+  std::string exit_symbol = "__nova_exit";
+  std::int32_t bounds_code = 2001, arithmetic_code = 2002, conversion_code = 2005, zero_step_code = 2005;
+};
+struct LoweringOptions {
+  ir::TargetDescription target; // required, never inferred from the host
+  RuntimeABI runtime;
+  // Explicit native/exported symbol overrides keyed by one-based DeclId.
+  // ImportedNative declarations require this map; no guessed native ABI name.
+  std::map<std::uint32_t, std::string> symbols;
+};
+struct RuntimeRequirement {
+  std::string symbol, signature, semantic_contract;
+};
+struct Export {
+  std::uint32_t declaration;
+  std::string symbol, signature;
+};
+struct LoweredModule {
+  // Destruction order matters: module first, then its Context.
+  std::unique_ptr<ir::Context> context;
+  std::unique_ptr<ir::Module> module;
+  std::string runtime_abi;
+  std::vector<RuntimeRequirement> requirements;
+  std::vector<Export> exports;
+};
+
+// Validates the read-only Typed AST before producing owned IR. Failure never
+// exposes a partially lowered module. No LLVM library or backend is linked.
+diagnostics::Result<LoweredModule> lower(const nova::ast::v1::TranslationUnit& unit,
+                                         const LoweringOptions& options);
+// Delivery checks target configuration, verifies IR, and emits LLVM-18 text.
+// This is also the bridge for modules constructed by existing middle-end users.
+diagnostics::Result<std::string> emitBackendIR(const ir::Module& module);
+
+} // namespace nvc::lowering
