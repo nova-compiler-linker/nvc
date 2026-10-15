@@ -1,13 +1,17 @@
 #include "nvc/diagnostics/MiddleEnd.h"
 
 #include <iostream>
+#include <fstream>
 #include <stdexcept>
 
 using namespace nvc::diagnostics;
 void check(bool value, int line) { if (!value) throw std::runtime_error("check failed at line " + std::to_string(line)); }
 #define CHECK(x) check(static_cast<bool>(x), __LINE__)
-int main() {
+int main(int argc, char** argv) {
   try {
+    CHECK(argc == 2);
+    std::ifstream pack(std::string(argv[1]) + "/zh-CN.lang"); CHECK(pack.good());
+    auto chinese = Catalog::load(pack);
     Registry registry; SourceManager sources;
     auto file = sources.addBuffer("包.nova", "return value\n");
     (void)file;
@@ -26,6 +30,7 @@ int main() {
       owned = failed.error().diagnostics;
       CHECK(owned.front().location.file == "包.nova" && owned.front().location.has_source);
       CHECK(owned.front().context.size() == 3);
+      CHECK(chinese.render(owned.front()) == "返回值类型与函数结果类型不匹配");
       PipelineBuilder pipeline(registry); addMiddlePass(pipeline, module, "dce", registry, sources);
       auto result = pipeline.run(); CHECK(!result);
       CHECK(result.error().diagnostics.front().context.front().name == "dce");
@@ -42,7 +47,9 @@ int main() {
       PipelineBuilder exported(registry); addMiddlePass(exported, module, "internalize", registry, sources, std::vector<std::string>{"函数"});
       CHECK(exported.run());
       auto& no_entry = module.addFunction("empty", context.voidType(), {}); (void)no_entry;
+      module.addFunction("also_empty", context.voidType(), {});
       auto multi = verifyModule(module, registry, sources); CHECK(!multi);
+      CHECK(multi.error().diagnostics.size() == 2);
       CHECK(multi.error().diagnostics.front().location.file.empty());
     }
     std::ostringstream out; TextConsumer consumer(out); consumer.handle(owned.front());

@@ -194,6 +194,10 @@ void json() {
   auto d = make("quoted \"text\"\n\\");
   std::ostringstream output; JsonConsumer consumer(output); consumer.handle(d);
   CHECK(output.str() == "{\"id\":\"external_failure\",\"level\":\"error\",\"category\":\"external\",\"group\":\"\",\"message\":\"quoted \\\"text\\\"\\n\\\\\",\"location\":null,\"ranges\":[],\"fixits\":[],\"notes\":[],\"context\":[]}\n");
+  auto invalid = make(std::string("\xff", 1));
+  std::ostringstream invalid_output; JsonConsumer invalid_consumer(invalid_output); invalid_consumer.handle(invalid);
+  CHECK(invalid_output.str().find("\\u00ff") != std::string::npos);
+
   SourceManager sources; auto file = sources.addBuffer("file", "abcd");
   auto begin = sources.resolve({file, 0}), end = sources.resolve({file, 3});
   DiagnosticBuilder b(registry.get(id::external_failure), begin); b << "bad";

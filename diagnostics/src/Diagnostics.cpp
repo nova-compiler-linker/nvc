@@ -38,26 +38,6 @@ bool identifier(std::string_view name) {
            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
   });
 }
-std::string escaped(std::string_view input, bool json = false) {
-  static constexpr char hex[] = "0123456789abcdef";
-  std::string out;
-  for (unsigned char c : input) {
-    switch (c) {
-    case '\n': out += "\\n"; break;
-    case '\r': out += "\\r"; break;
-    case '\t': out += "\\t"; break;
-    case '\\': out += json ? "\\\\" : "\\"; break;
-    case '"': out += json ? "\\\"" : "\""; break;
-    default:
-      if (c < 32 || c == 127) {
-        out += json ? "\\u00" : "\\x";
-        out += hex[c >> 4]; out += hex[c & 15];
-      } else out += static_cast<char>(c);
-    }
-  }
-  return out;
-}
-std::string quote(std::string_view input) { return "\"" + escaped(input, true) + "\""; }
 struct Rune { unsigned code; std::size_t bytes; bool valid; };
 Rune decode(std::string_view text, std::size_t i) {
   const unsigned c = static_cast<unsigned char>(text[i]);
@@ -76,6 +56,38 @@ Rune decode(std::string_view text, std::size_t i) {
       (code >= 0xd800 && code <= 0xdfff)) return {c, 1, false};
   return {code, n, true};
 }
+std::string escaped(std::string_view input, bool json = false) {
+  static constexpr char hex[] = "0123456789abcdef";
+  std::string out;
+  for (std::size_t i = 0; i < input.size();) {
+    const auto c = static_cast<unsigned char>(input[i]);
+    const auto rune = decode(input, i);
+    if (c >= 128) {
+      if (rune.valid) out += input.substr(i, rune.bytes);
+      else {
+        out += json ? "\\u00" : "\\x";
+        out += hex[c >> 4]; out += hex[c & 15];
+      }
+      i += rune.bytes;
+      continue;
+    }
+    ++i;
+    switch (c) {
+    case '\n': out += "\\n"; break;
+    case '\r': out += "\\r"; break;
+    case '\t': out += "\\t"; break;
+    case '\\': out += json ? "\\\\" : "\\"; break;
+    case '"': out += json ? "\\\"" : "\""; break;
+    default:
+      if (c < 32 || c == 127) {
+        out += json ? "\\u00" : "\\x";
+        out += hex[c >> 4]; out += hex[c & 15];
+      } else out += static_cast<char>(c);
+    }
+  }
+  return out;
+}
+std::string quote(std::string_view input) { return "\"" + escaped(input, true) + "\""; }
 unsigned width(unsigned c) {
   if ((c >= 0x300 && c <= 0x36f) || (c >= 0xfe00 && c <= 0xfe0f) || c == 0x200d)
     return 0;
@@ -356,7 +368,7 @@ void TextConsumer::message(const Position& pos, Level level, const std::string& 
   const char* color = level == Level::Warning ? "\033[1;35m" :
                       level == Level::Error || level == Level::Fatal ? "\033[1;31m" : "\033[1;36m";
   if (options_.color) output_ << color;
-  output_ << catalog_.format(std::string("ui.level.") + (level == Level::Fatal ? "fatal" : levelName(level)), levelName(level)) << ':';
+  output_ << escaped(catalog_.format(std::string("ui.level.") + (level == Level::Fatal ? "fatal" : levelName(level)), levelName(level))) << ':';
   if (options_.color) output_ << "\033[0m";
   output_ << ' ' << escaped(text) << suffix << '\n';
   if (!pos.has_source || !pos.line || !pos.column) return;
