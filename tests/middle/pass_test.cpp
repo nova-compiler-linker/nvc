@@ -328,7 +328,7 @@ void retainedRegistryAndInvalidInput() {
                                   PassManager::retainedNames().end()).size() == 36);
   CHECK(PassManager::implementedNames().size() >= 3);
   PassManager manager;
-  rejects([&] { manager.add("sroa"); });
+  rejects([&] { manager.add("licm"); });
   rejects([&] { manager.add("not-a-pass"); });
   manager.add("verify");
   Fixture f;

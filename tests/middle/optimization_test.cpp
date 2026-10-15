@@ -251,6 +251,50 @@ void dseUnreadLocalPreservesEvaluation() {
   CHECK(run(f.module, "dse").executions[0].removed_instructions == 1);
   CHECK(count(fn, Opcode::Call) == 1);
 }
+void sroaNestedAggregates() {
+  Fixture f;
+  const auto& array = f.context.arrayType(f.i32, 3);
+  const auto& aggregate = f.context.structureType({&f.i32, &array});
+  CHECK(&array == &f.context.arrayType(f.i32, 3));
+  CHECK(&aggregate == &f.context.structureType({&f.i32, &array}));
+  auto& fn = f.module.addFunction("aggregate", f.i32, {&f.i32});
+  Builder b(fn.addBlock()); auto& slot = b.allocate(aggregate);
+  auto& first = b.addressElement(slot, aggregate, {0});
+  auto& nested = b.addressElement(slot, aggregate, {1});
+  auto& element = b.addressElement(nested, array, {2});
+  auto& same_element = b.addressElement(slot, aggregate, {1, 2});
+  b.store(fn.argument(0), first); b.store(f.number(9), element);
+  auto& left = b.load(f.i32, first); auto& right = b.load(f.i32, same_element);
+  b.ret(b.add(left, right));
+  std::vector<std::uint64_t> before;
+  for (auto input : {0u, 17u, 0xffffffffu}) before.push_back(execute(fn, {input}));
+  CHECK(print(f.module).find("getelementptr { i32, [3 x i32] }") != std::string::npos);
+  CHECK(run(f.module, "sroa").executions[0].scalarized_allocas == 1);
+  CHECK(count(fn, Opcode::GEP) == 0 && count(fn, Opcode::Alloca) == 2);
+  CHECK(!run(f.module, "sroa").changed);
+  CHECK(run(f.module, "mem2reg").changed);
+  CHECK(count(fn, Opcode::Alloca) == 0);
+  std::size_t i = 0;
+  for (auto input : {0u, 17u, 0xffffffffu}) CHECK(execute(fn, {input}) == before[i++]);
+}
+void sroaEscapesVolatileAndInvalidGep() {
+  for (bool escape : {false, true}) {
+    Fixture f;
+    const auto& array = f.context.arrayType(f.i32, 2);
+    auto& external = f.module.addFunction("capture", f.context.voidType(), {&f.context.pointerType()}, true);
+    auto& fn = f.module.addFunction("keep_object", f.i32, {});
+    Builder b(fn.addBlock()); auto& slot = b.allocate(array);
+    bool rejected = false;
+    try { b.addressElement(slot, array, {2}); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);
+    auto& address = b.addressElement(slot, array, {1});
+    b.store(f.number(4), address, !escape);
+    if (escape) b.call(external, {&address});
+    b.ret(b.load(f.i32, address));
+    const auto text = print(f.module);
+    CHECK(!run(f.module, "sroa").changed && print(f.module) == text);
+  }
+}
 } // namespace
 
 int main() {
@@ -268,7 +312,9 @@ int main() {
       {"memdep definitions and barriers", memoryDependenceFacts},
       {"dse overwritten stores and observing reads", dseOverwritesAndReads},
       {"dse alias call and volatile barriers", dseBarriers},
-      {"dse unread local retains calls", dseUnreadLocalPreservesEvaluation}};
+      {"dse unread local retains calls", dseUnreadLocalPreservesEvaluation},
+      {"sroa nested fields and equivalent addresses", sroaNestedAggregates},
+      {"sroa escapes volatile and GEP bounds", sroaEscapesVolatileAndInvalidGep}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

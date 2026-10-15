@@ -14,7 +14,9 @@ inline void require(bool condition) {
 inline std::uint64_t execute(const Function& function, const std::vector<std::uint64_t>& arguments) {
   require(arguments.size() == function.arguments().size());
   std::map<const Value*, std::uint64_t> values;
-  std::map<const Value*, std::uint64_t> memory;
+  using Location = std::pair<const Value*, std::vector<unsigned>>;
+  std::map<const Value*, Location> addresses;
+  std::map<const Value*, std::map<std::vector<unsigned>, std::uint64_t>> memory;
   auto mask = [](const Type& type) {
     require(type.isInteger());
     return type.bits() == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << type.bits()) - 1;
@@ -48,9 +50,22 @@ inline std::uint64_t execute(const Function& function, const std::vector<std::ui
       auto operand = [&](std::size_t i) -> const Value& { return instruction.operand(i); };
       switch (instruction.opcode()) {
       case Opcode::Phi: break;
-      case Opcode::Alloca: memory.erase(&instruction); break;
-      case Opcode::Load: values[&instruction] = memory.at(&operand(0)); break;
-      case Opcode::Store: memory[&operand(1)] = get(operand(0)); break;
+      case Opcode::Alloca:
+        addresses[&instruction] = {&instruction, {}}; memory[&instruction].clear(); break;
+      case Opcode::GEP: {
+        auto location = addresses.at(&operand(0));
+        for (std::size_t i = 2; i < instruction.operandCount(); ++i)
+          location.second.push_back(static_cast<unsigned>(get(operand(i))));
+        addresses[&instruction] = std::move(location); break;
+      }
+      case Opcode::Load: {
+        const auto& location = addresses.at(&operand(0));
+        values[&instruction] = memory.at(location.first).at(location.second); break;
+      }
+      case Opcode::Store: {
+        const auto& location = addresses.at(&operand(1));
+        memory[location.first][location.second] = get(operand(0)); break;
+      }
       case Opcode::Add:
         values[&instruction] = (get(operand(0)) + get(operand(1))) & mask(instruction.type());
         break;
