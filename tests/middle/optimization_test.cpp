@@ -184,6 +184,30 @@ void aliasEscapeIsConservative() {
   CHECK(!analysis.isLocalNonEscaping(slot));
   CHECK(analysis.alias(slot, fn.argument(0)) == AliasResult::MayAlias);
 }
+void memoryDependenceFacts() {
+  Fixture f;
+  auto& external = f.module.addFunction("effect", f.context.voidType(), {}, true);
+  auto& fn = f.module.addFunction("dependencies", f.i32, {});
+  Builder b(fn.addBlock()); auto& a = b.allocate(f.i32); auto& c = b.allocate(f.i32);
+  auto& first = b.store(f.number(1), a); b.store(f.number(2), c);
+  auto& load = b.load(f.i32, a); auto& again = b.load(f.i32, a);
+  auto& write_after_read = b.store(f.number(3), a);
+  auto& call = b.call(external, {}); auto& after_call = b.load(f.i32, a);
+  auto& vol = b.load(f.i32, c, true); auto& after_volatile = b.load(f.i32, a);
+  auto& add = b.add(after_call, after_volatile); b.ret(add);
+  FunctionAnalysisManager analyses(f.module); const auto memory = analyses.memoryDependence(fn);
+  CHECK(memory->dependency(load).kind == MemoryDependencyKind::Definition);
+  CHECK(memory->dependency(load).instruction == &first);
+  CHECK(memory->dependency(again).instruction == &load);
+  CHECK(memory->dependency(write_after_read).kind == MemoryDependencyKind::Clobber);
+  CHECK(memory->dependency(after_call).instruction == &call);
+  CHECK(memory->dependency(after_volatile).instruction == &vol);
+  CHECK(memory->dependency(add).kind == MemoryDependencyKind::NonMemory);
+  CHECK(memory == analyses.memoryDependence(fn));
+  first.setOperand(0, f.number(5));
+  CHECK(!memory->fresh() && memory != analyses.memoryDependence(fn));
+  CHECK(!run(f.module, "memdep").changed);
+}
 } // namespace
 
 int main() {
@@ -197,7 +221,8 @@ int main() {
       {"globaldce function address exposure", globalDceEscapedAddress},
       {"unused external prototypes", stripUnusedPrototypes},
       {"basic-aa facts and invalidation", aliasFactsAndInvalidation},
-      {"basic-aa escaped address", aliasEscapeIsConservative}};
+      {"basic-aa escaped address", aliasEscapeIsConservative},
+      {"memdep definitions and barriers", memoryDependenceFacts}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

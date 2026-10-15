@@ -46,4 +46,54 @@ AliasResult BasicAliasAnalysis::alias(const Value& left, const Value& right) con
   return AliasResult::MayAlias;
 }
 
+MemoryDependenceAnalysis::MemoryDependenceAnalysis(Function& function,
+                                                 const BasicAliasAnalysis& aliases)
+    : function_(function), revision_(function.revision()) {
+  for (const auto& block : function.blocks()) {
+    const auto& instructions = block->instructions();
+    for (std::size_t i = 0; i < instructions.size(); ++i) {
+      const auto& query = *instructions[i];
+      MemoryDependency result;
+      const bool load = query.opcode() == Opcode::Load;
+      const bool store = query.opcode() == Opcode::Store;
+      if (!load && !store && query.opcode() != Opcode::Call) {
+        dependencies_[&query] = {MemoryDependencyKind::NonMemory, nullptr};
+        continue;
+      }
+      if (query.opcode() == Opcode::Call || query.isVolatile()) {
+        dependencies_[&query] = {MemoryDependencyKind::Unknown, nullptr};
+        continue;
+      }
+      const auto& address = query.operand(load ? 0 : 1);
+      result.kind = block.get() == function.blocks().front().get()
+                        ? MemoryDependencyKind::Unknown : MemoryDependencyKind::NonLocal;
+      for (std::size_t j = i; j-- > 0;) {
+        const auto& prior = *instructions[j];
+        if (prior.opcode() == Opcode::Call || prior.isVolatile()) {
+          result = {MemoryDependencyKind::Clobber, &prior}; break;
+        }
+        const bool prior_load = prior.opcode() == Opcode::Load;
+        const bool prior_store = prior.opcode() == Opcode::Store;
+        if (!prior_load && !prior_store) continue;
+        const auto relation = aliases.alias(address, prior.operand(prior_load ? 0 : 1));
+        if (relation == AliasResult::NoAlias) continue;
+        // Reads cannot clobber reads; a matching earlier load can supply a value.
+        if (load && prior_load && relation != AliasResult::MustAlias) continue;
+        const bool exact = relation == AliasResult::MustAlias &&
+                           query.memoryType() == prior.memoryType();
+        result = {exact && (load || prior_store) ? MemoryDependencyKind::Definition
+                                                : MemoryDependencyKind::Clobber, &prior};
+        break;
+      }
+      dependencies_[&query] = result;
+    }
+  }
+}
+MemoryDependency MemoryDependenceAnalysis::dependency(const Instruction& instruction) const {
+  if (!fresh()) throw std::logic_error("memory dependence invalidated by IR mutation");
+  const auto found = dependencies_.find(&instruction);
+  if (found == dependencies_.end()) throw std::invalid_argument("instruction is outside memory analysis");
+  return found->second;
+}
+
 } // namespace nvc::middle
