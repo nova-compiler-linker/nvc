@@ -1,0 +1,244 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace nvc::ir {
+
+class Context;
+class Module;
+class Function;
+class BasicBlock;
+class Instruction;
+class Use;
+
+enum class TypeKind { Void, Integer, Double, Pointer, Label };
+
+class Type final {
+public:
+  TypeKind kind() const noexcept { return kind_; }
+  unsigned bits() const noexcept { return bits_; }
+  Context& context() const noexcept { return context_; }
+  bool isInteger() const noexcept { return kind_ == TypeKind::Integer; }
+  bool isVoid() const noexcept { return kind_ == TypeKind::Void; }
+  bool isFirstClass() const noexcept;
+
+private:
+  friend class Context;
+  Type(Context& context, TypeKind kind, unsigned bits = 0);
+  Context& context_;
+  TypeKind kind_;
+  unsigned bits_;
+};
+
+enum class ValueKind { ConstantInt, Argument, Function, BasicBlock, Instruction };
+
+class Value {
+public:
+  virtual ~Value();
+  Value(const Value&) = delete;
+  Value& operator=(const Value&) = delete;
+  const Type& type() const noexcept { return type_; }
+  ValueKind kind() const noexcept { return kind_; }
+  const std::vector<Use*>& uses() const noexcept { return uses_; }
+  void replaceAllUsesWith(Value& replacement);
+
+protected:
+  Value(const Type& type, ValueKind kind);
+
+private:
+  friend class Use;
+  void addUse(Use& use);
+  void removeUse(Use& use) noexcept;
+  const Type& type_;
+  ValueKind kind_;
+  std::vector<Use*> uses_;
+};
+
+class Use final {
+public:
+  ~Use();
+  Use(const Use&) = delete;
+  Use& operator=(const Use&) = delete;
+  Value* value() const noexcept { return value_; }
+  Instruction& user() const noexcept { return user_; }
+
+private:
+  friend class Instruction;
+  Use(Instruction& user, Value& value);
+  void set(Value* value);
+  Instruction& user_;
+  Value* value_ = nullptr;
+};
+
+class ConstantInt final : public Value {
+public:
+  std::uint64_t bits() const noexcept { return bits_; }
+
+private:
+  friend class Context;
+  ConstantInt(const Type& type, std::uint64_t bits);
+  std::uint64_t bits_;
+};
+
+class Context final {
+public:
+  Context();
+  ~Context();
+  Context(const Context&) = delete;
+  Context& operator=(const Context&) = delete;
+  const Type& voidType() const noexcept { return void_; }
+  const Type& doubleType() const noexcept { return double_; }
+  const Type& pointerType() const noexcept { return pointer_; }
+  const Type& labelType() const noexcept { return label_; }
+  const Type& intType(unsigned bits);
+  ConstantInt& integer(const Type& type, std::uint64_t bits);
+
+private:
+  Type void_, double_, pointer_, label_;
+  std::map<unsigned, std::unique_ptr<Type>> integers_;
+  std::map<std::pair<unsigned, std::uint64_t>, std::unique_ptr<ConstantInt>> constants_;
+};
+
+class Argument final : public Value {
+public:
+  Function& function() const noexcept { return function_; }
+  std::size_t index() const noexcept { return index_; }
+
+private:
+  friend class Function;
+  Argument(const Type& type, Function& function, std::size_t index);
+  Function& function_;
+  std::size_t index_;
+};
+
+enum class Opcode { Add, Sub, Mul, ICmp, Phi, Call, Br, CondBr, Ret, Unreachable };
+enum class Predicate { EQ, NE, SLT, SLE, SGT, SGE, ULT, ULE, UGT, UGE };
+
+class Instruction final : public Value {
+public:
+  ~Instruction() override;
+  Opcode opcode() const noexcept { return opcode_; }
+  Predicate predicate() const noexcept { return predicate_; }
+  BasicBlock& block() const noexcept { return block_; }
+  bool isTerminator() const noexcept;
+  std::size_t operandCount() const noexcept { return operands_.size(); }
+  Value& operand(std::size_t index) const;
+  const Use& operandUse(std::size_t index) const;
+  // Generic mutation may temporarily invalidate IR; verify before consumption.
+  void setOperand(std::size_t index, Value& value);
+  void addIncoming(Value& value, BasicBlock& predecessor);
+
+private:
+  friend class Builder;
+  friend class BasicBlock;
+  friend class Module;
+  Instruction(const Type& type, Opcode opcode, BasicBlock& block,
+              const std::vector<Value*>& operands, Predicate predicate);
+  void appendOperand(Value& value);
+  void dropReferences() noexcept;
+  Opcode opcode_;
+  Predicate predicate_;
+  BasicBlock& block_;
+  std::vector<std::unique_ptr<Use>> operands_;
+};
+
+class BasicBlock final : public Value {
+public:
+  Function& function() const noexcept { return function_; }
+  const std::vector<std::unique_ptr<Instruction>>& instructions() const noexcept {
+    return instructions_;
+  }
+  bool terminated() const noexcept;
+  void erase(Instruction& instruction);
+
+private:
+  friend class Function;
+  friend class Builder;
+  BasicBlock(Function& function);
+  Instruction& append(std::unique_ptr<Instruction> instruction);
+  Function& function_;
+  std::vector<std::unique_ptr<Instruction>> instructions_;
+};
+
+class Function final : public Value {
+public:
+  Module& module() const noexcept { return module_; }
+  const std::string& name() const noexcept { return name_; }
+  const Type& returnType() const noexcept { return return_type_; }
+  bool isDeclaration() const noexcept { return declaration_; }
+  const std::vector<std::unique_ptr<Argument>>& arguments() const noexcept {
+    return arguments_;
+  }
+  const std::vector<std::unique_ptr<BasicBlock>>& blocks() const noexcept { return blocks_; }
+  Argument& argument(std::size_t index) const;
+  BasicBlock& addBlock();
+
+private:
+  friend class Module;
+  Function(Module& module, std::string name, const Type& result,
+           const std::vector<const Type*>& parameters, bool declaration);
+  Module& module_;
+  std::string name_;
+  const Type& return_type_;
+  bool declaration_;
+  std::vector<std::unique_ptr<Argument>> arguments_;
+  std::vector<std::unique_ptr<BasicBlock>> blocks_;
+};
+
+struct TargetDescription {
+  std::string triple;
+  std::string data_layout;
+};
+
+// Context must outlive Module. Target configuration is explicit, never host-derived.
+class Module final {
+public:
+  Module(Context& context, std::string name, TargetDescription target);
+  ~Module();
+  Module(const Module&) = delete;
+  Module& operator=(const Module&) = delete;
+  Context& context() const noexcept { return context_; }
+  const std::string& name() const noexcept { return name_; }
+  const TargetDescription& target() const noexcept { return target_; }
+  const std::vector<std::unique_ptr<Function>>& functions() const noexcept { return functions_; }
+  Function& addFunction(std::string name, const Type& result,
+                        const std::vector<const Type*>& parameters,
+                        bool declaration = false);
+
+private:
+  Context& context_;
+  std::string name_;
+  TargetDescription target_;
+  std::vector<std::unique_ptr<Function>> functions_;
+};
+
+class Builder final {
+public:
+  explicit Builder(BasicBlock& block) : block_(&block) {}
+  void setInsertPoint(BasicBlock& block) noexcept { block_ = &block; }
+  Instruction& add(Value& left, Value& right);
+  Instruction& sub(Value& left, Value& right);
+  Instruction& mul(Value& left, Value& right);
+  Instruction& compare(Predicate predicate, Value& left, Value& right);
+  Instruction& phi(const Type& type);
+  Instruction& call(Function& function, const std::vector<Value*>& arguments);
+  Instruction& branch(BasicBlock& destination);
+  Instruction& conditionalBranch(Value& condition, BasicBlock& yes, BasicBlock& no);
+  Instruction& ret(Value& value);
+  Instruction& retVoid();
+  Instruction& unreachable();
+
+private:
+  Instruction& arithmetic(Opcode opcode, Value& left, Value& right);
+  Instruction& emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,
+                    Predicate predicate = Predicate::EQ);
+  BasicBlock* block_;
+};
+
+} // namespace nvc::ir

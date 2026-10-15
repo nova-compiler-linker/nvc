@@ -1,0 +1,245 @@
+#include "nvc/ir/IR.h"
+
+#include <algorithm>
+#include <cassert>
+#include <stdexcept>
+
+namespace nvc::ir {
+namespace {
+void require(bool condition, const char* message) {
+  if (!condition) throw std::invalid_argument(message);
+}
+
+void sameContext(const Type& type, const Context& context) {
+  require(&type.context() == &context, "IR type belongs to a different context");
+}
+} // namespace
+
+Type::Type(Context& context, TypeKind kind, unsigned bits)
+    : context_(context), kind_(kind), bits_(bits) {}
+
+bool Type::isFirstClass() const noexcept {
+  return kind_ == TypeKind::Integer || kind_ == TypeKind::Double || kind_ == TypeKind::Pointer;
+}
+
+Value::Value(const Type& type, ValueKind kind) : type_(type), kind_(kind) {}
+Value::~Value() { assert(uses_.empty() && "destroying an IR value with live uses"); }
+void Value::addUse(Use& use) { uses_.push_back(&use); }
+void Value::removeUse(Use& use) noexcept {
+  auto found = std::find(uses_.begin(), uses_.end(), &use);
+  assert(found != uses_.end());
+  if (found != uses_.end()) uses_.erase(found);
+}
+
+void Value::replaceAllUsesWith(Value& replacement) {
+  require(&type() == &replacement.type(), "replacement must have the same IR type");
+  if (&replacement == this) return;
+  while (!uses_.empty()) uses_.back()->user().setOperand(
+      [&]() {
+        auto& user = uses_.back()->user();
+        for (std::size_t i = 0; i < user.operandCount(); ++i)
+          if (&user.operandUse(i) == uses_.back()) return i;
+        throw std::logic_error("use is not an operand of its user");
+      }(), replacement);
+}
+
+Use::Use(Instruction& user, Value& value) : user_(user) { set(&value); }
+Use::~Use() { set(nullptr); }
+void Use::set(Value* value) {
+  if (value == value_) return;
+  // Register first: allocation failure must leave the old edge intact.
+  if (value) value->addUse(*this);
+  if (value_) value_->removeUse(*this);
+  value_ = value;
+}
+
+ConstantInt::ConstantInt(const Type& type, std::uint64_t bits)
+    : Value(type, ValueKind::ConstantInt), bits_(bits) {}
+
+Context::Context()
+    : void_(*this, TypeKind::Void), double_(*this, TypeKind::Double),
+      pointer_(*this, TypeKind::Pointer), label_(*this, TypeKind::Label) {}
+Context::~Context() = default;
+
+const Type& Context::intType(unsigned bits) {
+  require(bits >= 1 && bits <= 64, "initial IR subset supports integer widths 1..64");
+  auto& type = integers_[bits];
+  if (!type) type.reset(new Type(*this, TypeKind::Integer, bits));
+  return *type;
+}
+
+ConstantInt& Context::integer(const Type& type, std::uint64_t bits) {
+  sameContext(type, *this);
+  require(type.isInteger(), "integer constant requires an integer type");
+  if (type.bits() < 64) bits &= (std::uint64_t{1} << type.bits()) - 1;
+  auto& constant = constants_[{type.bits(), bits}];
+  if (!constant) constant.reset(new ConstantInt(type, bits));
+  return *constant;
+}
+
+Argument::Argument(const Type& type, Function& function, std::size_t index)
+    : Value(type, ValueKind::Argument), function_(function), index_(index) {}
+
+Instruction::Instruction(const Type& type, Opcode opcode, BasicBlock& block,
+                         const std::vector<Value*>& operands, Predicate predicate)
+    : Value(type, ValueKind::Instruction), opcode_(opcode), predicate_(predicate), block_(block) {
+  for (auto* value : operands) {
+    require(value != nullptr, "null instruction operand");
+    appendOperand(*value);
+  }
+}
+Instruction::~Instruction() = default;
+
+bool Instruction::isTerminator() const noexcept {
+  return opcode_ == Opcode::Br || opcode_ == Opcode::CondBr || opcode_ == Opcode::Ret ||
+         opcode_ == Opcode::Unreachable;
+}
+Value& Instruction::operand(std::size_t index) const { return *operands_.at(index)->value(); }
+const Use& Instruction::operandUse(std::size_t index) const { return *operands_.at(index); }
+void Instruction::setOperand(std::size_t index, Value& value) {
+  sameContext(value.type(), type().context());
+  operands_.at(index)->set(&value);
+}
+void Instruction::appendOperand(Value& value) {
+  sameContext(value.type(), type().context());
+  operands_.push_back(std::unique_ptr<Use>(new Use(*this, value)));
+}
+void Instruction::dropReferences() noexcept { operands_.clear(); }
+
+void Instruction::addIncoming(Value& value, BasicBlock& predecessor) {
+  require(opcode_ == Opcode::Phi, "incoming edges require a phi instruction");
+  require(&value.type() == &type(), "phi incoming value has the wrong type");
+  require(&predecessor.function() == &block_.function(), "phi predecessor is in another function");
+  operands_.reserve(operands_.size() + 2);
+  // Keep the pair atomic if allocation fails.
+  auto value_use = std::unique_ptr<Use>(new Use(*this, value));
+  auto block_use = std::unique_ptr<Use>(new Use(*this, predecessor));
+  operands_.push_back(std::move(value_use));
+  operands_.push_back(std::move(block_use));
+}
+
+BasicBlock::BasicBlock(Function& function)
+    : Value(function.type().context().labelType(), ValueKind::BasicBlock), function_(function) {}
+bool BasicBlock::terminated() const noexcept {
+  return !instructions_.empty() && instructions_.back()->isTerminator();
+}
+Instruction& BasicBlock::append(std::unique_ptr<Instruction> instruction) {
+  instructions_.push_back(std::move(instruction));
+  return *instructions_.back();
+}
+void BasicBlock::erase(Instruction& instruction) {
+  require(&instruction.block() == this, "instruction is in another block");
+  require(instruction.uses().empty(), "cannot erase an instruction with live uses");
+  auto found = std::find_if(instructions_.begin(), instructions_.end(),
+                            [&](const auto& item) { return item.get() == &instruction; });
+  require(found != instructions_.end(), "instruction is not in this block");
+  instructions_.erase(found);
+}
+
+Function::Function(Module& module, std::string name, const Type& result,
+                   const std::vector<const Type*>& parameters, bool declaration)
+    : Value(module.context().pointerType(), ValueKind::Function), module_(module),
+      name_(std::move(name)), return_type_(result), declaration_(declaration) {
+  for (auto* type : parameters)
+    arguments_.push_back(std::unique_ptr<Argument>(new Argument(*type, *this, arguments_.size())));
+}
+Argument& Function::argument(std::size_t index) const { return *arguments_.at(index); }
+BasicBlock& Function::addBlock() {
+  require(!declaration_, "cannot add a block to an external declaration");
+  blocks_.push_back(std::unique_ptr<BasicBlock>(new BasicBlock(*this)));
+  return *blocks_.back();
+}
+
+Module::Module(Context& context, std::string name, TargetDescription target)
+    : context_(context), name_(std::move(name)), target_(std::move(target)) {}
+Module::~Module() {
+  // Break all instruction edges before destroying any function, argument or block.
+  for (const auto& function : functions_)
+    for (const auto& block : function->blocks())
+      for (const auto& instruction : block->instructions()) instruction->dropReferences();
+}
+
+Function& Module::addFunction(std::string name, const Type& result,
+                             const std::vector<const Type*>& parameters, bool declaration) {
+  require(!name.empty(), "function name must not be empty");
+  require(std::none_of(functions_.begin(), functions_.end(),
+                       [&](const auto& item) { return item->name() == name; }),
+          "duplicate function symbol");
+  sameContext(result, context_);
+  require(result.isVoid() || result.isFirstClass(), "invalid function result type");
+  for (auto* type : parameters) {
+    require(type != nullptr, "null parameter type");
+    sameContext(*type, context_);
+    require(type->isFirstClass(), "invalid function parameter type");
+  }
+  functions_.push_back(std::unique_ptr<Function>(
+      new Function(*this, std::move(name), result, parameters, declaration)));
+  return *functions_.back();
+}
+
+Instruction& Builder::emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,
+                           Predicate predicate) {
+  sameContext(type, block_->type().context());
+  require(!block_->terminated(), "cannot insert after a terminator");
+  return block_->append(std::unique_ptr<Instruction>(
+      new Instruction(type, opcode, *block_, operands, predicate)));
+}
+Instruction& Builder::arithmetic(Opcode opcode, Value& left, Value& right) {
+  require(left.type().isInteger() && &left.type() == &right.type(),
+          "integer arithmetic requires matching integer types");
+  return emit(left.type(), opcode, {&left, &right});
+}
+Instruction& Builder::add(Value& left, Value& right) { return arithmetic(Opcode::Add, left, right); }
+Instruction& Builder::sub(Value& left, Value& right) { return arithmetic(Opcode::Sub, left, right); }
+Instruction& Builder::mul(Value& left, Value& right) { return arithmetic(Opcode::Mul, left, right); }
+Instruction& Builder::compare(Predicate predicate, Value& left, Value& right) {
+  require(&left.type() == &right.type(), "comparison requires matching types");
+  require(left.type().isInteger() ||
+              (left.type().kind() == TypeKind::Pointer &&
+               (predicate == Predicate::EQ || predicate == Predicate::NE)),
+          "unsupported comparison operands");
+  return emit(block_->type().context().intType(1), Opcode::ICmp, {&left, &right}, predicate);
+}
+Instruction& Builder::phi(const Type& type) {
+  require(type.isFirstClass(), "phi requires a first-class type");
+  require(std::all_of(block_->instructions().begin(), block_->instructions().end(),
+                      [](const auto& instruction) { return instruction->opcode() == Opcode::Phi; }),
+          "phi instructions must precede non-phi instructions");
+  return emit(type, Opcode::Phi, {});
+}
+Instruction& Builder::call(Function& function, const std::vector<Value*>& arguments) {
+  require(&function.module() == &block_->function().module(), "callee belongs to another module");
+  require(arguments.size() == function.arguments().size(), "wrong number of call arguments");
+  std::vector<Value*> operands{&function};
+  for (std::size_t i = 0; i < arguments.size(); ++i) {
+    require(arguments[i] && &arguments[i]->type() == &function.argument(i).type(),
+            "call argument type mismatch");
+    operands.push_back(arguments[i]);
+  }
+  return emit(function.returnType(), Opcode::Call, operands);
+}
+Instruction& Builder::branch(BasicBlock& destination) {
+  require(&destination.function() == &block_->function(), "branch leaves its function");
+  return emit(block_->type().context().voidType(), Opcode::Br, {&destination});
+}
+Instruction& Builder::conditionalBranch(Value& condition, BasicBlock& yes, BasicBlock& no) {
+  require(condition.type().isInteger() && condition.type().bits() == 1,
+          "branch condition must be i1");
+  require(&yes.function() == &block_->function() && &no.function() == &block_->function(),
+          "branch leaves its function");
+  return emit(block_->type().context().voidType(), Opcode::CondBr, {&condition, &yes, &no});
+}
+Instruction& Builder::ret(Value& value) {
+  require(value.type().isFirstClass() && &value.type() == &block_->function().returnType(),
+          "return value type mismatch");
+  return emit(block_->type().context().voidType(), Opcode::Ret, {&value});
+}
+Instruction& Builder::retVoid() {
+  require(block_->function().returnType().isVoid(), "non-void function requires a return value");
+  return emit(block_->type().context().voidType(), Opcode::Ret, {});
+}
+Instruction& Builder::unreachable() {
+  return emit(block_->type().context().voidType(), Opcode::Unreachable, {});
+}
+
+} // namespace nvc::ir
