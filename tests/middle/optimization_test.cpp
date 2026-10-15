@@ -5,6 +5,7 @@
 #include "nvc/middle/Loops.h"
 #include "nvc/middle/ScalarEvolution.h"
 #include "nvc/middle/DependenceAnalysis.h"
+#include "nvc/middle/CallGraph.h"
 
 #include <functional>
 #include <iostream>
@@ -652,6 +653,24 @@ void reassociateModularTrees() {
     CHECK(!run(f.module, "reassociate").changed);
   }
 }
+void callGraphRecursionAndEscapes() {
+  Fixture f;
+  auto& external = f.module.addFunction("external", f.i32, {}, true);
+  auto& first = f.module.addFunction("first", f.i32, {}, false, Linkage::Internal);
+  auto& second = f.module.addFunction("second", f.i32, {}, false, Linkage::Internal);
+  auto& exposed = f.module.addFunction("exposed", f.i32, {}, false, Linkage::Internal);
+  auto& entry = f.module.addFunction("entry", f.context.pointerType(), {});
+  Builder b(first.addBlock()); b.ret(b.call(second, {}));
+  b.setInsertPoint(second.addBlock()); b.call(external, {}); b.ret(b.call(first, {}));
+  b.setInsertPoint(exposed.addBlock()); auto& ret = b.ret(f.number(0));
+  b.setInsertPoint(entry.addBlock()); b.ret(exposed);
+  ModuleAnalysisManager analyses(f.module); const auto graph = analyses.callGraph();
+  CHECK(graph->recursive(first) && graph->recursive(second) && !graph->recursive(exposed));
+  CHECK(graph->node(second).calls_external && graph->node(exposed).external_caller);
+  CHECK(!graph->node(first).external_caller && graph == analyses.callGraph());
+  CHECK(!run(f.module, "basiccg").changed);
+  ret.setOperand(0, f.number(1)); CHECK(!graph->fresh() && graph != analyses.callGraph());
+}
 } // namespace
 
 int main() {
@@ -687,7 +706,8 @@ int main() {
       {"simplifycfg dead edges and block merging", simplifyCfgDeadEdgesAndMerging},
       {"sccp executable edges and loop lattice", sccpExecutableEdgesAndLoopLattice},
       {"gvn dominance store forwarding and call barrier", gvnDominanceAndMemoryBarriers},
-      {"reassociate modular add and multiply trees", reassociateModularTrees}};
+      {"reassociate modular add and multiply trees", reassociateModularTrees},
+      {"basiccg recursion address exposure and invalidation", callGraphRecursionAndEscapes}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

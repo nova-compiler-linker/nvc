@@ -6,6 +6,7 @@
 #include "nvc/middle/LoopOptimization.h"
 #include "nvc/middle/ScalarOptimization.h"
 #include "nvc/middle/CFGOptimization.h"
+#include "nvc/middle/CallGraph.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -32,7 +33,7 @@ const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
       "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops", "loop-simplify", "loop-rotate",
-      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate"};
+      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -49,12 +50,15 @@ void PassManager::add(std::string_view name) {
 PipelineResult PassManager::run(ir::Module& module) const {
   requireVerified(module, "invalid pipeline input");
   FunctionAnalysisManager analyses(module);
+  ModuleAnalysisManager module_analyses(module);
   PipelineResult result;
   for (const auto& name : pipeline_) {
     PassExecution execution;
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "basiccg") {
+      module_analyses.callGraph();
     } else if (name == "reassociate") {
       for (const auto& function : module.functions()) execution.rewritten_instructions += reassociateExpressions(*function);
       execution.changed = execution.rewritten_instructions != 0;
