@@ -448,6 +448,35 @@ GlobalVariable& Module::addGlobal(std::string name, const Type& type, std::uint6
       *this, std::move(name), type, normalized, constant, linkage, unnamed_address)));
   ++revision_; return *globals_.back();
 }
+GlobalVariable& Module::addScalarGlobal(std::string name, Value& initializer, bool constant, Linkage linkage) {
+  if (initializer.kind() == ValueKind::ConstantInt) return addGlobal(std::move(name), initializer.type(), static_cast<ConstantInt&>(initializer).bits(), constant, linkage);
+  require(initializer.kind() == ValueKind::ConstantFloat || initializer.kind() == ValueKind::NullPointer, "global initializer must be a scalar constant");
+  auto& global = addExternalGlobal(std::move(name), initializer.type(), constant);
+  global.has_initializer_ = true; global.scalar_initializer_ = &initializer; global.linkage_ = linkage;
+  return global;
+}
+GlobalVariable& Module::addStringGlobal(std::string name, const Type& type, DataConstant& bytes, bool constant, Linkage linkage) {
+  require(&bytes.module() == this && type.kind() == TypeKind::Structure && type.elementCount() == 2 &&
+          type.elementType(0).kind() == TypeKind::Pointer && type.elementType(1).isInteger() && type.elementType(1).bits() == 64, "invalid string global type/data");
+  auto& global = addExternalGlobal(std::move(name), type, constant);
+  global.has_initializer_ = true; global.string_initializer_ = &bytes; global.string_length_ = bytes.bytes().size(); global.linkage_ = linkage;
+  return global;
+}
+GlobalVariable& Module::addPointerPairGlobal(std::string name, const Type& type, DataConstant& first, DataConstant& second, bool constant, Linkage linkage) {
+  require(&first.module() == this && &second.module() == this && type.kind() == TypeKind::Structure && type.elementCount() == 2 &&
+          type.elementType(0).kind() == TypeKind::Pointer && type.elementType(1).kind() == TypeKind::Pointer, "invalid pointer-pair global");
+  auto& global = addExternalGlobal(std::move(name), type, constant);
+  global.has_initializer_ = true; global.string_initializer_ = &first; global.pointer_pair_second_ = &second; global.linkage_ = linkage;
+  return global;
+}
+GlobalVariable& Module::addExternalGlobal(std::string name, const Type& type, bool constant) {
+  require(!name.empty() && type.isValueType(), "invalid external global type/name"); sameContext(type, context_);
+  for (const auto& value : globals_) require(value->name() != name, "duplicate global symbol");
+  for (const auto& value : data_) require(value->name() != name, "duplicate data symbol");
+  for (const auto& value : functions_) require(value->name() != name, "duplicate function symbol");
+  auto value = std::unique_ptr<GlobalVariable>(new GlobalVariable(*this, std::move(name), type, 0, constant, Linkage::External, false));
+  value->has_initializer_ = false; globals_.push_back(std::move(value)); ++revision_; return *globals_.back();
+}
 void Module::eraseGlobals(const std::vector<GlobalVariable*>& globals) {
   const std::set<GlobalVariable*> removed(globals.begin(), globals.end());
   require(removed.size() == globals.size(), "duplicate global in erase set");
@@ -518,6 +547,17 @@ DataConstant& Module::addData(std::string name, std::string bytes) {
   for (const auto& value : functions_) require(value->name() != name, "duplicate function symbol");
   auto value = std::unique_ptr<DataConstant>(new DataConstant(*this, std::move(name), std::move(bytes), context_.pointerType()));
   data_.push_back(std::move(value)); ++revision_; return *data_.back();
+}
+
+DataConstant& Module::addData(std::string name, std::string bytes, std::vector<DataRelocation> relocations, bool constant) {
+  std::sort(relocations.begin(), relocations.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
+  std::size_t end = 0;
+  for (const auto& relocation : relocations) {
+    require(relocation.target && &relocation.target->module() == this && relocation.offset >= end &&
+            relocation.offset <= bytes.size() && bytes.size()-relocation.offset >= 8, "invalid or overlapping data relocation");
+    end = relocation.offset+8;
+  }
+  auto& data = addData(std::move(name), std::move(bytes)); data.relocations_ = std::move(relocations); data.constant_ = constant; return data;
 }
 
 Instruction& Builder::emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,

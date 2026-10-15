@@ -226,17 +226,48 @@ std::string print(const Module& module) {
     output << "target datalayout = " << quote(module.target().data_layout) << "\n";
   if (!module.target().triple.empty())
     output << "target triple = " << quote(module.target().triple) << "\n";
-  for (const auto& data : module.dataConstants())
-    output << "\n@" << quote(data->name()) << " = private unnamed_addr constant ["
-           << data->bytes().size() << " x i8] c" << quote(data->bytes()) << ", align 1\n";
-  for (const auto& global : module.globals()) {
-    const auto& initializer = module.context().integer(global->valueType(), global->initializerBits());
-    output << "\n@" << quote(global->name()) << " = "
-           << (global->linkage() == Linkage::Internal ? "internal " : "")
-           << (global->unnamedAddress() ? "unnamed_addr " : "")
-           << (global->isConstant() ? "constant " : "global ") << typeText(global->valueType())
-           << " " << integerText(initializer) << "\n";
+  for (const auto& data : module.dataConstants()) {
+    output << "\n@" << quote(data->name()) << " = private " << (data->isConstant() ? "unnamed_addr constant " : "global ");
+    if (data->relocations().empty()) output << '[' << data->bytes().size() << " x i8] c" << quote(data->bytes());
+    else {
+      std::vector<std::string> types, values; std::size_t begin = 0;
+      auto segment = [&](std::size_t end) {
+        auto bytes = data->bytes().substr(begin, end-begin); auto type = "["+std::to_string(bytes.size())+" x i8]";
+        types.push_back(type); values.push_back(type+" c"+quote(bytes));
+      };
+      for (const auto& relocation : data->relocations()) {
+        segment(relocation.offset); types.push_back("ptr"); values.push_back("ptr @"+quote(relocation.target->name())); begin=relocation.offset+8;
+      }
+      segment(data->bytes().size()); output << "<{ ";
+      for(std::size_t i=0;i<types.size();++i) { if(i)output<<", "; output<<types[i]; }
+      output << " }> <{ ";
+      for(std::size_t i=0;i<values.size();++i) { if(i)output<<", "; output<<values[i]; }
+      output << " }>";
+    }
+    output << ", align 8\n";
   }
+  for (const auto& global : module.globals()) {
+    output << "\n@" << quote(global->name()) << " = ";
+    if (!global->hasInitializer()) { output << "external " << (global->isConstant() ? "constant " : "global ") << typeText(global->valueType()) << "\n"; continue; }
+    output << (global->linkage() == Linkage::Internal ? "internal " : "")
+           << (global->unnamedAddress() ? "unnamed_addr " : "")
+           << (global->isConstant() ? "constant " : "global ") << typeText(global->valueType()) << " ";
+    if (global->stringInitializer()) {
+      output << "{ ptr @" << quote(global->stringInitializer()->name()) << ", ";
+      if (global->pointerPairSecond()) output << "ptr @" << quote(global->pointerPairSecond()->name());
+      else output << "i64 " << global->stringLength();
+      output << " }";
+    }
+    else if (global->scalarInitializer()) {
+      const auto& value = *global->scalarInitializer();
+      if (value.kind() == ValueKind::NullPointer) output << "null";
+      else {
+        std::ostringstream bits; bits << "0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0') << static_cast<const ConstantFloat&>(value).bits(); output << bits.str();
+      }
+    } else output << integerText(module.context().integer(global->valueType(), global->initializerBits()));
+    output << "\n";
+  }
+
   for (const auto& function : module.functions()) {
     output << "\n" << (function->isDeclaration() ? "declare " : "define ")
            << (function->linkage() == Linkage::Internal ? "internal " : "")

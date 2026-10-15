@@ -43,7 +43,7 @@ void strings() {
   auto value=f.expr(f.int_t,ast::ConvertExpr{ast::ConversionKind::CharToInt,ast::ConversionOrigin::Explicit,f.readPlace(index)});
   f.body(fn,{f.stmt(ast::DeclStmt{s}),f.ret(fn,value)}); emit(f,"utf8_index");
   Fixture eq; auto function=eq.function("entry",eq.bool_t);
-  eq.body(function,{eq.ret(function,eq.binary(ast::BinaryOp::Equal,eq.string("a\0b"),eq.string("a\0b"),eq.bool_t))}); emit(eq,"string_equal");
+  eq.body(function,{eq.ret(function,eq.binary(ast::BinaryOp::Equal,eq.string(std::string("a\0b",3)),eq.string(std::string("a\0b",3)),eq.bool_t))}); emit(eq,"string_equal");
 }
 void assignments() {
   Fixture f; auto fn=f.function(); auto a=f.variable("a",f.int_t,f.number(10)),b=f.variable("b",f.int_t,f.number(32));
@@ -105,8 +105,8 @@ void generators() {
   auto loop=f.stmt(ast::ForEachStmt{variable,f.scope(),ast::IterableKind::Stream,f.read(stream),body});
   f.body(main,{f.stmt(ast::DeclStmt{sum}),f.stmt(ast::DeclStmt{stream}),loop,f.ret(main,f.read(sum))},owner);
   emit(f,"generator");
-  auto& loop_payload=std::get<ast::ForEachStmt>(f.unit.statements[loop.value-1].payload);
-  loop_payload.body=f.block({f.stmt(ast::ExprStmt{f.assign(sum,f.binary(ast::BinaryOp::Add,f.read(sum),f.read(variable)))}),f.stmt(ast::BreakStmt{loop})});
+  auto abandonment_body=f.block({f.stmt(ast::ExprStmt{f.assign(sum,f.binary(ast::BinaryOp::Add,f.read(sum),f.read(variable)))}),f.stmt(ast::BreakStmt{loop})});
+  std::get<ast::ForEachStmt>(f.unit.statements[loop.value-1].payload).body=abandonment_body;
   emit(f,"generator_abandon");
 }
 void ranges() {

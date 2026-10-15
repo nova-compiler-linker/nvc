@@ -9,7 +9,7 @@ std::size_t optimizeGlobals(Module& module) {
   std::size_t changed = 0;
   std::vector<GlobalVariable*> unused;
   for (const auto& global : module.globals()) {
-    if (global->linkage() != Linkage::Internal) continue;
+    if (!global->hasInitializer() || !global->valueType().isInteger() || global->linkage() != Linkage::Internal) continue;
     std::vector<Instruction*> loads, stores;
     bool readonly = true;
     for (const auto* use : global->uses()) {
@@ -36,7 +36,7 @@ std::size_t mergeConstants(Module& module) {
   std::map<const Type*, std::map<std::uint64_t, GlobalVariable*>> representatives;
   std::vector<GlobalVariable*> removed;
   for (const auto& global : module.globals()) {
-    if (global->linkage() != Linkage::Internal || !global->isConstant() || !global->unnamedAddress()) continue;
+    if (!global->hasInitializer() || !global->valueType().isInteger() || global->linkage() != Linkage::Internal || !global->isConstant() || !global->unnamedAddress()) continue;
     auto& representative = representatives[&global->valueType()][global->initializerBits()];
     if (!representative) representative = global.get();
     else { global->replaceAllUsesWith(*representative); removed.push_back(global.get()); }
@@ -54,7 +54,7 @@ std::size_t internalizeSymbols(Module& module, const std::vector<std::string>& e
   for (const auto& function : module.functions())
     if (!function->isDeclaration() && !preserved.count(function->name())) changed += function->setLinkage(Linkage::Internal);
   for (const auto& global : module.globals())
-    if (!preserved.count(global->name())) changed += global->setLinkage(Linkage::Internal);
+    if (global->hasInitializer() && !preserved.count(global->name())) changed += global->setLinkage(Linkage::Internal);
   return changed;
 }
 } // namespace nvc::middle

@@ -73,3 +73,4 @@ lowering_capacity=超出 lowering 容量：%0
 lowering_invalid_ir=lowering 生成了无效的 IR：%0
 nova_integer_overflow=%0
 nova_zero_step=%0
+nova_conversion=%0

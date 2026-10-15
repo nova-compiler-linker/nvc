@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -150,6 +151,10 @@ private:
   std::string symbol(ast::DeclId id);
   std::string typeEncoding(ast::TypeId id);
   std::string signature(const Function& function);
+  struct Constant { ast::TypeId type; std::variant<std::int64_t, double, std::string, std::vector<Constant>> value; };
+  std::set<std::uint32_t> constant_active_;
+  Constant evaluateConstant(ast::ExprId id);
+  GlobalVariable& constantGlobal(std::string name, ast::TypeId type, const Constant& value, bool constant, ir::Linkage linkage);
   Value* emit(ast::ExprId id);
   Value* emitPayload(const ast::Expr& expression);
   Value& requireValue(Value* value) { if (!value) fail("lowering_invalid_ast", "void expression used as a value"); return *value; }
@@ -241,7 +246,10 @@ void Lowerer::trap(const char* semantic_code, std::int32_t numeric_code) {
   const auto source = position(current_);
   auto& file = stringLiteral(source.file);
   auto& file_address = slot(stringType()); builder().store(file, file_address);
-  auto& message = stringLiteral(std::string(semantic_code) + " at " + source.file + ":" + std::to_string(source.line) + ":" + std::to_string(source.column));
+  auto end = source;
+  if (current_) end = sources_.resolve({files_[current_->span.file.value-1], current_->span.end});
+  auto& message = stringLiteral(std::string(semantic_code) + " at " + source.file + ":" + std::to_string(source.line) + ":" + std::to_string(source.column) +
+    "-" + std::to_string(end.line) + ":" + std::to_string(end.column) + (function_ ? " in " + function_->name() : ""));
   auto& target = runtime(options_.runtime.trap_symbol, context().voidType(),
     {&context().intType(32), &context().pointerType(), &context().intType(32), &stringType()},
     "void(i32, ptr<const {ptr,i64}>, i32, {ptr,i64})",
@@ -436,9 +444,8 @@ void Lowerer::declareFunctions() {
         (f->linkage == ast::Linkage::ImportedNative && type(v.type).isAggregate());
       parameters.push_back(address ? &context().pointerType() : &type(v.type));
     }
-    if (f->linkage == ast::Linkage::ImportedNative && builtin(f->result.type, ast::BuiltinKind::String))
-      fail("lowering_runtime_abi", "native string result ownership protocol is not specified");
-    const auto& result = f->execution != ast::ExecutionKind::Sync ? context().pointerType() : f->result.mode == ast::ResultMode::Value ? type(f->result.type) : context().pointerType();
+
+    const auto& result = f->execution != ast::ExecutionKind::Sync || (f->linkage == ast::Linkage::ImportedNative && type(f->result.type).isAggregate()) ? context().pointerType() : f->result.mode == ast::ResultMode::Value ? type(f->result.type) : context().pointerType();
     auto& ir_function = module().addFunction(symbol({i}), result, parameters, !define,
       define && f->linkage == ast::Linkage::Internal ? ir::Linkage::Internal : ir::Linkage::External);
     functions_[i] = &ir_function;
@@ -522,22 +529,24 @@ LoweredModule Lowerer::run() {
   for (std::uint32_t i = 1; i <= unit_.declarations.size(); ++i) {
     const auto& d = unit_.declarations[i-1];
     const auto* v = std::get_if<ast::VariableDecl>(&d.payload);
-    if (v && primary_.count(d.module.value) && (v->storage == ast::Storage::GlobalConstant || v->storage == ast::Storage::StaticField)) {
+    if (v && (v->storage == ast::Storage::GlobalConstant || v->storage == ast::Storage::StaticField)) {
       current_ = &d.node;
-      if (!v->initializer) fail("lowering_invalid_ast", "global constant lacks initializer");
-      const auto& initial = expression(*v->initializer);
-      std::uint64_t bits = 0;
-      if (auto* n = std::get_if<ast::IntLiteral>(&initial.payload)) bits = static_cast<std::uint64_t>(n->value);
-      else if (auto* n = std::get_if<ast::BoolLiteral>(&initial.payload)) bits = n->value;
-      else if (auto* n = std::get_if<ast::CharLiteral>(&initial.payload)) bits = n->value;
-      else fail("lowering_capability", "non-literal global constant evaluation is not implemented");
       auto encode = [](const std::string& s) { return std::to_string(s.size()) + s; };
       const auto& m = lookup(unit_.modules, d.module, "global module");
       std::string name = "_NVG" + encode(m.package_name) + encode(m.module_name);
       if (d.owner_class) name += encode(declaration(*d.owner_class).name);
       name += encode(d.name);
-      globals_[i] = &module().addGlobal(name, type(v->type), bits, true,
-        d.visibility == ast::Visibility::Public ? ir::Linkage::External : ir::Linkage::Internal);
+      auto override = options_.symbols.find(i); if (override != options_.symbols.end()) name = override->second;
+      if (!primary_.count(d.module.value)) {
+        globals_[i] = &module().addExternalGlobal(name, type(v->type), v->storage == ast::Storage::GlobalConstant || v->binding_readonly);
+        continue;
+      }
+      if (!v->initializer) fail("lowering_invalid_ast", "global/static initializer is missing");
+      auto initial = evaluateConstant(*v->initializer);
+      const auto linkage = d.visibility == ast::Visibility::Public ? ir::Linkage::External : ir::Linkage::Internal;
+      const bool constant = v->storage == ast::Storage::GlobalConstant || v->binding_readonly;
+      if (!sameType(v->type, initial.type)) fail("lowering_invalid_ast", "global initializer type mismatch");
+      globals_[i] = &constantGlobal(name, v->type, initial, constant, linkage);
     }
   }
   // Keep a stable definition list: runtime/helper declaration insertion may grow
@@ -586,6 +595,11 @@ Value& Lowerer::compare(ast::BinaryOp op, Value& left, Value& right, ast::TypeId
       fail("lowering_invalid_ast", "string ordering is not a Nova operator");
     auto& order = stringCompare(left, right);
     return mark(builder().compare(op == ast::BinaryOp::Equal ? Predicate::EQ : Predicate::NE, order, integer(32, 0)));
+  }
+  if (&left.type() == &arrayType()) {
+    if (op != ast::BinaryOp::Equal && op != ast::BinaryOp::NotEqual) fail("lowering_invalid_ast", "array only supports identity equality");
+    auto& a = arrayPart(left, 0); auto& b = arrayPart(right, 0);
+    return mark(builder().compare(op == ast::BinaryOp::Equal ? Predicate::EQ : Predicate::NE, a, b));
   }
   if (left.type().kind() == TypeKind::Double) {
     FloatPredicate predicate = FloatPredicate::OEQ;
@@ -1065,6 +1079,7 @@ Value* Lowerer::lowerCall(const ast::CallExpr& n) {
     (void)rt("scope_register", context().voidType(), {scope->second, call, &integer(32, f.execution == ast::ExecutionKind::Generator)});
     if (f.execution == ast::ExecutionKind::Async) (void)rt("task_start", context().voidType(), {call});
   }
+  if (f.linkage == ast::Linkage::ImportedNative && f.result.mode == ast::ResultMode::Value && type(f.result.type).isAggregate()) return &mark(builder().load(type(f.result.type), *call));
   return call->type().isVoid() ? nullptr : call;
 }
 
@@ -1196,6 +1211,7 @@ void Lowerer::emit(ast::StmtId id) {
   }, s.payload);
   active_stmt_.erase(id.value); current_ = previous;
 }
+#include "Constants.inc"
 #include "Managed.inc"
 #include "Async.inc"
 } // namespace

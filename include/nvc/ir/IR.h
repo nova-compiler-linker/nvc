@@ -249,6 +249,11 @@ public:
   const std::string& name() const noexcept { return name_; }
   const Type& valueType() const noexcept { return value_type_; }
   std::uint64_t initializerBits() const noexcept { return initializer_bits_; }
+  const Value* scalarInitializer() const noexcept { return scalar_initializer_; }
+  const DataConstant* stringInitializer() const noexcept { return string_initializer_; }
+  const DataConstant* pointerPairSecond() const noexcept { return pointer_pair_second_; }
+  std::uint64_t stringLength() const noexcept { return string_length_; }
+  bool hasInitializer() const noexcept { return has_initializer_; }
   Linkage linkage() const noexcept { return linkage_; }
   bool isConstant() const noexcept { return constant_; }
   bool unnamedAddress() const noexcept { return unnamed_address_; }
@@ -262,22 +267,32 @@ private:
   std::string name_;
   const Type& value_type_;
   std::uint64_t initializer_bits_;
+  const Value* scalar_initializer_ = nullptr;
+  const DataConstant* string_initializer_ = nullptr;
+  const DataConstant* pointer_pair_second_ = nullptr;
+  std::uint64_t string_length_ = 0;
+  bool has_initializer_ = true;
   bool constant_;
   Linkage linkage_;
   bool unnamed_address_;
 };
-// Immutable byte storage; named and module-owned, with no LLVM dependency.
+struct DataRelocation { std::size_t offset; DataConstant* target; };
+// Named byte storage with optional pointer relocations; no LLVM dependency.
 class DataConstant final : public Value {
 public:
   Module& module() const noexcept { return module_; }
   const std::string& name() const noexcept { return name_; }
   const std::string& bytes() const noexcept { return bytes_; }
+  const std::vector<DataRelocation>& relocations() const noexcept { return relocations_; }
+  bool isConstant() const noexcept { return constant_; }
 private:
   friend class Module;
   DataConstant(Module& module, std::string name, std::string bytes, const Type& pointer)
       : Value(pointer, ValueKind::DataConstant), module_(module), name_(std::move(name)), bytes_(std::move(bytes)) {}
   Module& module_;
   std::string name_, bytes_;
+  std::vector<DataRelocation> relocations_;
+  bool constant_ = true;
 };
 enum class MemoryEffects { Unknown, None, ReadOnly, WriteOnly };
 struct FunctionAttributes {
@@ -356,9 +371,14 @@ public:
   const std::vector<std::unique_ptr<GlobalVariable>>& globals() const noexcept { return globals_; }
   const std::vector<std::unique_ptr<DataConstant>>& dataConstants() const noexcept { return data_; }
   DataConstant& addData(std::string name, std::string bytes);
+  DataConstant& addData(std::string name, std::string bytes, std::vector<DataRelocation> relocations, bool constant);
   GlobalVariable& addGlobal(std::string name, const Type& type, std::uint64_t bits,
                             bool constant = false, Linkage linkage = Linkage::External,
                             bool unnamed_address = false);
+  GlobalVariable& addScalarGlobal(std::string name, Value& initializer, bool constant, Linkage linkage);
+  GlobalVariable& addStringGlobal(std::string name, const Type& type, DataConstant& bytes, bool constant, Linkage linkage);
+  GlobalVariable& addPointerPairGlobal(std::string name, const Type& type, DataConstant& first, DataConstant& second, bool constant, Linkage linkage);
+  GlobalVariable& addExternalGlobal(std::string name, const Type& type, bool constant);
   void eraseGlobals(const std::vector<GlobalVariable*>& globals);
   DebugId addDebugRecord(DebugRecordKind kind, std::string name, std::vector<DebugId> references = {});
   const DebugRecord& debugRecord(DebugId id) const;
