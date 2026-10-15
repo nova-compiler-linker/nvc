@@ -15,7 +15,9 @@ Nova 编译器中端，C++17 自研，目标优先 x86-64。语言实施规范�
 4. 循环：loops → loop-simplify → loop-rotate → scalar-evolution → da → licm → indvars → loop-unroll。
 5. 其余项：instcombine → simplifycfg → sccp → gvn → reassociate → basiccg → function-attrs → ipsccp → inline → tailcallelim → globalopt → deadargelim → constmerge → internalize → strip-dead-debug-info → instnamer。
 
-verify 在各阶段持续执行。上述是实施顺序，不是最终优化执行管线；分析依赖可在转换内部调用已有能力。需要新的 IR 能力时先补真实数据结构和测试，不注册空实现。暂不扩建报错体系，不扩充已确认的 36 项范围。
+verify 在各阶段持续执行。上述是实施顺序，不是最终优化执行管线；分析依赖可在转换内部调用已有能力。需要新的 IR 能力时先补真实数据结构和测试，不注册空实现。不扩充已确认的 36 项范围。
+
+公共报错模块独立位于 [diagnostics/](diagnostics/README.md)：支持错误宏表、UTF-8 源码位置、范围标记、关联说明、修复建议、阶段上下文、文本/JSON 输出及外置中文/英文语言包。核心可单独构建，只依赖 C++17 标准库；中端校验器与逐项 Pass 接入位于可选适配目标中。原有中端 API 和后端分支均保持原状，主管线通过包装调用接入。接入示例与语言包格式见该目录文档。
 
 当前已实现底层 IR 的类型、整数常量、使用关系、函数可见性、基本块、phi、分支、直接调用、标量 load/store、标量/聚合 alloca、常量索引 GEP、基础校验和确定性文本输出。支持的整数宽度为 1–64 位；double/ptr 支持签名、值传递与标量存取，不含浮点运算。聚合包括非空结构体和正长度数组，GEP 仅支持零起始偏移与合法常量字段路径，不附加 inbounds；尚不支持动态索引、类型重解释、整体聚合存取或原子操作。
 
