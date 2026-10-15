@@ -4,6 +4,7 @@
 #include "nvc/middle/Dominators.h"
 #include "nvc/middle/Loops.h"
 #include "nvc/middle/ScalarEvolution.h"
+#include "nvc/middle/DependenceAnalysis.h"
 
 #include <functional>
 #include <iostream>
@@ -442,6 +443,25 @@ void scalarEvolutionRecurrencesAndBounds() {
     CHECK(!scalar->fresh() && scalar != analyses.scalarEvolution(fn));
   }
 }
+void dependenceDirectionsAndLoopCarrying() {
+  Fixture f;
+  auto& fn = f.module.addFunction("dependence", f.i32, {&f.i1});
+  auto& entry = fn.addBlock(); auto& loop = fn.addBlock(); auto& exit = fn.addBlock();
+  Builder b(entry); auto& a = b.allocate(f.i32); auto& c = b.allocate(f.i32); b.branch(loop);
+  b.setInsertPoint(loop); auto& write = b.store(f.number(1), a); auto& read = b.load(f.i32, a);
+  auto& other = b.store(f.number(2), c); auto& again = b.store(f.number(3), a);
+  b.conditionalBranch(fn.argument(0), loop, exit);
+  b.setInsertPoint(exit); b.ret(read);
+  FunctionAnalysisManager analyses(f.module); const auto da = analyses.dependenceAnalysis(fn);
+  CHECK(da->between(write, read).kind == DependenceKind::Flow);
+  CHECK(da->between(write, read).loop_carried_possible);
+  CHECK(da->between(read, again).kind == DependenceKind::Anti);
+  CHECK(da->between(write, again).kind == DependenceKind::Output);
+  CHECK(da->between(other, read).kind == DependenceKind::Independent);
+  CHECK(!da->between(other, read).loop_carried_possible);
+  CHECK(!run(f.module, "da").changed);
+  again.setOperand(0, f.number(7)); CHECK(!da->fresh());
+}
 } // namespace
 
 int main() {
@@ -467,7 +487,8 @@ int main() {
       {"loops self edge and irreducible cycle", naturalLoopSelfAndIrreducible},
       {"loop-simplify preheader latch exit phis", loopSimplifyEdgesAndPhis},
       {"loop-rotate zero trip state and exits", loopRotateZeroTripAndState},
-      {"scalar-evolution recurrence and wrapping bounds", scalarEvolutionRecurrencesAndBounds}};
+      {"scalar-evolution recurrence and wrapping bounds", scalarEvolutionRecurrencesAndBounds},
+      {"da memory directions and loop carrying", dependenceDirectionsAndLoopCarrying}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

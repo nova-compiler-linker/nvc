@@ -1,6 +1,7 @@
 #include "nvc/middle/Dominators.h"
 #include "nvc/middle/Loops.h"
 #include "nvc/middle/ScalarEvolution.h"
+#include "nvc/middle/DependenceAnalysis.h"
 
 #include <algorithm>
 #include <set>
@@ -161,6 +162,7 @@ void FunctionAnalysisManager::invalidate(Function& function, bool preserves_cfg)
   aliases_.erase(&function);
   memory_.erase(&function);
   scalar_.erase(&function);
+  dependence_.erase(&function);
 }
 std::shared_ptr<const BasicAliasAnalysis> FunctionAnalysisManager::basicAliasAnalysis(Function& function) {
   if (&function.module() != &module_)
@@ -191,6 +193,13 @@ std::shared_ptr<const ScalarEvolution> FunctionAnalysisManager::scalarEvolution(
   const auto loops = loopInfo(function);
   auto& cached = scalar_[&function];
   if (!cached || !cached->fresh()) cached = std::make_shared<ScalarEvolution>(function, *loops);
+  return cached;
+}
+std::shared_ptr<const DependenceAnalysis> FunctionAnalysisManager::dependenceAnalysis(Function& function) {
+  const auto aliases = basicAliasAnalysis(function);
+  const auto loops = loopInfo(function);
+  auto& cached = dependence_[&function];
+  if (!cached || !cached->fresh()) cached = std::make_shared<DependenceAnalysis>(function, aliases, loops);
   return cached;
 }
 std::size_t FunctionAnalysisManager::dominatorBuildCount(const Function& function) const {
