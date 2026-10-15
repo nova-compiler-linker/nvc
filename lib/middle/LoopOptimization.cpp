@@ -82,4 +82,110 @@ std::size_t simplifyLoops(Function& function, FunctionAnalysisManager& analyses)
   return splits;
 }
 
+std::size_t rotateLoops(Function& function, FunctionAnalysisManager& analyses) {
+  if (function.isDeclaration()) return 0;
+  std::size_t rotated = 0;
+  while (true) {
+    const auto info = analyses.loopInfo(function);
+    bool changed = false;
+    for (const auto& loop : info->loops()) {
+      if (!loop.simplified() || loop.blocks.size() != 2 || loop.exit_blocks.size() != 1) continue;
+      auto& header = *const_cast<BasicBlock*>(loop.header);
+      auto& body = *const_cast<BasicBlock*>(loop.latches[0]);
+      auto& exit = *const_cast<BasicBlock*>(loop.exit_blocks[0]);
+      auto& test = *header.instructions().back();
+      auto& backedge = *body.instructions().back();
+      if (test.opcode() != Opcode::CondBr || backedge.opcode() != Opcode::Br ||
+          &backedge.operand(0) != &header ||
+          (!body.instructions().empty() && body.instructions()[0]->opcode() == Opcode::Phi)) continue;
+      const bool body_on_true = &test.operand(1) == &body;
+      if (&test.operand(body_on_true ? 2 : 1) != &exit) continue;
+      std::vector<Instruction*> phis;
+      for (const auto& instruction : header.instructions()) {
+        if (instruction->opcode() != Opcode::Phi) break;
+        phis.push_back(instruction.get());
+      }
+      if (header.instructions().size() != phis.size() + 2) continue;
+      auto& compare = *header.instructions()[phis.size()];
+      if (compare.opcode() != Opcode::ICmp || &test.operand(0) != &compare) continue;
+      bool supported = true;
+      for (const auto* use : compare.uses())
+        if (&use->user().block() == &body) supported = false;
+      struct State { Instruction* phi; Value* initial; Value* update; };
+      std::vector<State> states;
+      for (auto* phi : phis) {
+        State state{phi, nullptr, nullptr};
+        if (phi->operandCount() != 4) supported = false;
+        for (std::size_t i = 0; i < phi->operandCount(); i += 2) {
+          if (&phi->operand(i + 1) == &body) state.update = &phi->operand(i);
+          if (&phi->operand(i + 1) == loop.preheader) state.initial = &phi->operand(i);
+        }
+        if (!state.initial || !state.update) supported = false;
+        states.push_back(state);
+      }
+      if (!supported) continue;
+      std::vector<Instruction*> original_body;
+      for (const auto& instruction : body.instructions()) original_body.push_back(instruction.get());
+      std::map<Value*, Value*> current, next;
+      for (const auto& state : states) current[state.phi] = &body.insertPhi(state.phi->type());
+      auto mapped = [&](Value& value) -> Value& {
+        const auto found = current.find(&value); return found == current.end() ? value : *found->second;
+      };
+      for (const auto& state : states) {
+        auto& phi = *static_cast<Instruction*>(current.at(state.phi));
+        phi.addIncoming(*state.phi, header); phi.addIncoming(mapped(*state.update), body);
+        next[state.phi] = &mapped(*state.update);
+        state.phi->setIncoming({{state.initial, const_cast<BasicBlock*>(loop.preheader)}});
+      }
+      for (auto* instruction : original_body)
+        for (std::size_t i = 0; i < instruction->operandCount(); ++i) {
+          auto& replacement = mapped(instruction->operand(i));
+          if (&replacement != &instruction->operand(i)) instruction->setOperand(i, replacement);
+        }
+      auto next_value = [&](Value& value) -> Value& {
+        const auto found = next.find(&value); return found == next.end() ? value : *found->second;
+      };
+      body.erase(backedge);
+      Builder builder(body);
+      auto& condition = builder.compare(compare.predicate(), next_value(compare.operand(0)),
+                                        next_value(compare.operand(1)));
+      next[&compare] = &condition;
+      builder.conditionalBranch(condition, body_on_true ? body : exit, body_on_true ? exit : body);
+      // Existing exit phis gain the newly added edge, evaluated after the body.
+      std::vector<Instruction*> exit_phis;
+      for (const auto& instruction : exit.instructions()) {
+        if (instruction->opcode() != Opcode::Phi) break;
+        exit_phis.push_back(instruction.get());
+      }
+      for (auto* phi : exit_phis) {
+        Value* incoming = nullptr;
+        for (std::size_t i = 0; i < phi->operandCount(); i += 2)
+          if (&phi->operand(i + 1) == &header) incoming = &phi->operand(i);
+        if (!incoming) throw std::logic_error("loop exit phi missing header edge");
+        phi->addIncoming(next_value(*incoming), body);
+      }
+      std::vector<Value*> definitions(phis.begin(), phis.end()); definitions.push_back(&compare);
+      for (auto* definition : definitions) {
+        std::vector<std::pair<Instruction*, std::size_t>> uses;
+        for (const auto& block : function.blocks()) {
+          if (block.get() == &header || block.get() == &body) continue;
+          for (const auto& instruction : block->instructions())
+            for (std::size_t i = 0; i < instruction->operandCount(); ++i) {
+              if (&instruction->operand(i) != definition) continue;
+              if (block.get() == &exit && instruction->opcode() == Opcode::Phi && i % 2 == 0 &&
+                  &instruction->operand(i + 1) == &header) continue;
+              uses.push_back({instruction.get(), i});
+            }
+        }
+        if (uses.empty()) continue;
+        auto& merged = exit.insertPhi(definition->type());
+        merged.addIncoming(*definition, header); merged.addIncoming(next_value(*definition), body);
+        for (const auto& use : uses) use.first->setOperand(use.second, merged);
+      }
+      ++rotated; analyses.invalidate(function, false); changed = true; break;
+    }
+    if (!changed) return rotated;
+  }
+}
+
 } // namespace nvc::middle

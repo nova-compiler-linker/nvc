@@ -390,6 +390,31 @@ void loopSimplifyEdgesAndPhis() {
   for (std::size_t i = 0; i < inputs.size(); ++i) CHECK(execute(fn, inputs[i]) == before[i]);
   CHECK(!run(f.module, "loop-simplify").changed);
 }
+void loopRotateZeroTripAndState() {
+  for (bool reverse : {false, true}) {
+    Fixture f;
+    auto& fn = f.module.addFunction("rotate", f.i32, {&f.i32});
+    auto& entry = fn.addBlock(); auto& header = fn.addBlock(); auto& body = fn.addBlock(); auto& exit = fn.addBlock();
+    Builder b(entry); b.branch(header);
+    b.setInsertPoint(header); auto& index = b.phi(f.i32); auto& total = b.phi(f.i32);
+    index.addIncoming(f.number(0), entry); total.addIncoming(f.number(0), entry);
+    auto& condition = b.compare(reverse ? Predicate::SGE : Predicate::SLT, index, fn.argument(0));
+    b.conditionalBranch(condition, reverse ? exit : body, reverse ? body : exit);
+    b.setInsertPoint(body); auto& sum = b.add(total, index); auto& inc = b.add(index, f.number(1)); b.branch(header);
+    index.addIncoming(inc, body); total.addIncoming(sum, body);
+    b.setInsertPoint(exit); auto& returned = b.phi(f.i32); returned.addIncoming(total, header);
+    // Both a direct outside use and an existing exit phi must be repaired.
+    b.ret(b.add(returned, index));
+    std::vector<std::uint64_t> inputs{0xffffffff, 0, 1, 2, 7, 29};
+    std::vector<std::uint64_t> before;
+    for (auto input : inputs) before.push_back(execute(fn, {input}));
+    CHECK(run(f.module, "loop-rotate").executions[0].changed_loops == 1);
+    FunctionAnalysisManager analyses(f.module); const auto info = analyses.loopInfo(fn);
+    CHECK(info->loops().size() == 1 && info->loops()[0].header == &body && info->loops()[0].blocks.size() == 1);
+    for (std::size_t i = 0; i < inputs.size(); ++i) CHECK(execute(fn, {inputs[i]}) == before[i]);
+    CHECK(!run(f.module, "loop-rotate").changed);
+  }
+}
 } // namespace
 
 int main() {
@@ -413,7 +438,8 @@ int main() {
       {"postdomtree real virtual and infinite exits", postdominatorsExitsAndInfiniteRegions},
       {"loops nesting and invalidation", naturalLoopNesting},
       {"loops self edge and irreducible cycle", naturalLoopSelfAndIrreducible},
-      {"loop-simplify preheader latch exit phis", loopSimplifyEdgesAndPhis}};
+      {"loop-simplify preheader latch exit phis", loopSimplifyEdgesAndPhis},
+      {"loop-rotate zero trip state and exits", loopRotateZeroTripAndState}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

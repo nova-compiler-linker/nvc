@@ -8,5 +8,7 @@ namespace nvc::middle {
 ir::BasicBlock& splitPredecessors(ir::Function& function, ir::BasicBlock& target,
                                  const std::vector<const ir::BasicBlock*>& predecessors);
 std::size_t simplifyLoops(ir::Function& function, FunctionAnalysisManager& analyses);
+// Rotates canonical two-block loops with a pure compare header.
+std::size_t rotateLoops(ir::Function& function, FunctionAnalysisManager& analyses);
 
 } // namespace nvc::middle
