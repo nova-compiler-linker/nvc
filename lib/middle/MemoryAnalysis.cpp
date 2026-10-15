@@ -59,11 +59,11 @@ MemoryDependenceAnalysis::MemoryDependenceAnalysis(Function& function,
       MemoryDependency result;
       const bool load = query.opcode() == Opcode::Load;
       const bool store = query.opcode() == Opcode::Store;
-      if (!load && !store && query.opcode() != Opcode::Call) {
+      if (!load && !store && !query.isCall()) {
         dependencies_[&query] = {MemoryDependencyKind::NonMemory, nullptr};
         continue;
       }
-      if (query.opcode() == Opcode::Call || query.isVolatile()) {
+      if (query.isCall() || query.isVolatile()) {
         dependencies_[&query] = {MemoryDependencyKind::Unknown, nullptr};
         continue;
       }
@@ -72,7 +72,7 @@ MemoryDependenceAnalysis::MemoryDependenceAnalysis(Function& function,
                         ? MemoryDependencyKind::Unknown : MemoryDependencyKind::NonLocal;
       for (std::size_t j = i; j-- > 0;) {
         const auto& prior = *instructions[j];
-        if (prior.opcode() == Opcode::Call || prior.isVolatile()) {
+        if (prior.isCall() || prior.isVolatile()) {
           result = {MemoryDependencyKind::Clobber, &prior}; break;
         }
         const bool prior_load = prior.opcode() == Opcode::Load;

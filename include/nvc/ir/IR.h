@@ -17,6 +17,7 @@ class Function;
 class BasicBlock;
 class Instruction;
 class Use;
+class DataConstant;
 using DebugId = std::uint64_t;
 enum class DebugRecordKind { CompileUnit, Subprogram, Variable, Type };
 struct DebugRecord {
@@ -40,6 +41,7 @@ public:
   bool isInteger() const noexcept { return kind_ == TypeKind::Integer; }
   bool isVoid() const noexcept { return kind_ == TypeKind::Void; }
   bool isFirstClass() const noexcept;
+  bool isValueType() const noexcept { return isFirstClass() || isAggregate(); }
   bool isAggregate() const noexcept { return kind_ == TypeKind::Array || kind_ == TypeKind::Structure; }
   bool isStorable() const noexcept { return isFirstClass() || isAggregate(); }
   std::size_t elementCount() const noexcept { return count_; }
@@ -55,7 +57,7 @@ private:
   std::vector<const Type*> elements_;
 };
 
-enum class ValueKind { ConstantInt, Argument, Function, BasicBlock, Instruction, GlobalVariable };
+enum class ValueKind { ConstantInt, Argument, Function, BasicBlock, Instruction, GlobalVariable, ConstantFloat, NullPointer, DataConstant };
 
 class Value {
 public:
@@ -74,6 +76,7 @@ protected:
 
 private:
   friend class Use;
+class DataConstant;
   void addUse(Use& use);
   void removeUse(Use& use) noexcept;
   const Type& type_;
@@ -109,6 +112,20 @@ private:
   std::uint64_t bits_;
 };
 
+class ConstantFloat final : public Value {
+public:
+  std::uint64_t bits() const noexcept { return bits_; }
+private:
+  friend class Context;
+  ConstantFloat(const Type& type, std::uint64_t bits) : Value(type, ValueKind::ConstantFloat), bits_(bits) {}
+  std::uint64_t bits_;
+};
+class NullPointer final : public Value {
+private:
+  friend class Context;
+  explicit NullPointer(const Type& type) : Value(type, ValueKind::NullPointer) {}
+};
+
 class Context final {
 public:
   Context();
@@ -123,9 +140,13 @@ public:
   const Type& arrayType(const Type& element, std::size_t count);
   const Type& structureType(const std::vector<const Type*>& elements);
   ConstantInt& integer(const Type& type, std::uint64_t bits);
+  ConstantFloat& floating(std::uint64_t binary64_bits);
+  NullPointer& nullPointer() noexcept { return null_; }
 
 private:
   Type void_, double_, pointer_, label_;
+  NullPointer null_;
+  std::map<std::uint64_t, std::unique_ptr<ConstantFloat>> floats_;
   std::map<unsigned, std::unique_ptr<Type>> integers_;
   std::vector<std::unique_ptr<Type>> aggregates_;
   std::map<std::pair<unsigned, std::uint64_t>, std::unique_ptr<ConstantInt>> constants_;
@@ -143,7 +164,10 @@ private:
   std::size_t index_;
 };
 
-enum class Opcode { Add, Sub, Mul, ICmp, Phi, Alloca, GEP, Load, Store, Call, Br, CondBr, Ret, Unreachable };
+enum class Opcode { Add, Sub, Mul, ICmp, Phi, Alloca, GEP, Load, Store, Call, Br, CondBr, Ret, Unreachable,
+  SDiv, SRem, And, Or, Xor, FAdd, FSub, FMul, FDiv, FNeg, FCmp,
+  SExt, ZExt, Trunc, SIToFP, FPToSI, Select, PointerOffset, IndirectCall };
+enum class FloatPredicate { OEQ, UNE, OLT, OLE, OGT, OGE, ORD, UNO };
 enum class Predicate { EQ, NE, SLT, SLE, SGT, SGE, ULT, ULE, UGT, UGE };
 
 class Instruction final : public Value {
@@ -151,6 +175,8 @@ public:
   ~Instruction() override;
   Opcode opcode() const noexcept { return opcode_; }
   Predicate predicate() const noexcept { return predicate_; }
+  FloatPredicate floatPredicate() const noexcept { return static_cast<FloatPredicate>(predicate_); }
+  bool isCall() const noexcept { return opcode_ == Opcode::Call || opcode_ == Opcode::IndirectCall; }
   const Type* memoryType() const noexcept { return memory_type_; }
   bool isVolatile() const noexcept { return volatile_; }
   // Constant, zero-base aggregate GEP subset; null means malformed or not GEP.
@@ -238,6 +264,19 @@ private:
   Linkage linkage_;
   bool unnamed_address_;
 };
+// Immutable byte storage; named and module-owned, with no LLVM dependency.
+class DataConstant final : public Value {
+public:
+  Module& module() const noexcept { return module_; }
+  const std::string& name() const noexcept { return name_; }
+  const std::string& bytes() const noexcept { return bytes_; }
+private:
+  friend class Module;
+  DataConstant(Module& module, std::string name, std::string bytes, const Type& pointer)
+      : Value(pointer, ValueKind::DataConstant), module_(module), name_(std::move(name)), bytes_(std::move(bytes)) {}
+  Module& module_;
+  std::string name_, bytes_;
+};
 enum class MemoryEffects { Unknown, None, ReadOnly, WriteOnly };
 struct FunctionAttributes {
   MemoryEffects memory = MemoryEffects::Unknown;
@@ -274,6 +313,7 @@ public:
 private:
   friend class Module;
   friend class Use;
+class DataConstant;
   friend class BasicBlock;
   friend class Instruction;
   friend class Value;
@@ -312,6 +352,8 @@ public:
   std::uint64_t revision() const noexcept { return revision_; }
   const std::vector<std::unique_ptr<Function>>& functions() const noexcept { return functions_; }
   const std::vector<std::unique_ptr<GlobalVariable>>& globals() const noexcept { return globals_; }
+  const std::vector<std::unique_ptr<DataConstant>>& dataConstants() const noexcept { return data_; }
+  DataConstant& addData(std::string name, std::string bytes);
   GlobalVariable& addGlobal(std::string name, const Type& type, std::uint64_t bits,
                             bool constant = false, Linkage linkage = Linkage::External,
                             bool unnamed_address = false);
@@ -337,6 +379,7 @@ private:
   TargetDescription target_;
   std::vector<std::unique_ptr<Function>> functions_;
   std::vector<std::unique_ptr<GlobalVariable>> globals_;
+  std::vector<std::unique_ptr<DataConstant>> data_;
   std::uint64_t revision_ = 0;
   DebugId next_debug_id_ = 1;
   std::vector<DebugRecord> debug_records_;
@@ -350,6 +393,16 @@ public:
   Instruction& add(Value& left, Value& right);
   Instruction& sub(Value& left, Value& right);
   Instruction& mul(Value& left, Value& right);
+  // Raw LLVM operations. Language checks must dominate potentially unsafe ops.
+  Instruction& binary(Opcode opcode, Value& left, Value& right);
+  Instruction& cast(Opcode opcode, Value& value, const Type& destination);
+  Instruction& floatingCompare(FloatPredicate predicate, Value& left, Value& right);
+  Instruction& floatingNegate(Value& value);
+  Instruction& select(Value& condition, Value& yes, Value& no);
+  Instruction& pointerOffset(Value& address, const Type& element, Value& index);
+  Instruction& indirectCall(Value& callee, const Type& result,
+                            const std::vector<const Type*>& parameters,
+                            const std::vector<Value*>& arguments);
   Instruction& compare(Predicate predicate, Value& left, Value& right);
   Instruction& phi(const Type& type);
   Instruction& allocate(const Type& type);

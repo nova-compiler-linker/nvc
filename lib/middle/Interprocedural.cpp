@@ -15,6 +15,7 @@ std::size_t inferFunctionAttributes(Module& module, ModuleAnalysisManager& analy
     effect.no_recurse = !graph->recursive(*function);
     for (const auto& block : function->blocks())
       for (const auto& instruction : block->instructions()) {
+        if (instruction->opcode() == Opcode::IndirectCall) effect = {true, true, false};
         if (instruction->opcode() == Opcode::Load) effect.reads = true;
         if (instruction->opcode() == Opcode::Store) effect.writes = true;
         if (instruction->isVolatile()) { effect.reads = true; effect.writes = true; }

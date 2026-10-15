@@ -13,7 +13,7 @@ Dependence DependenceAnalysis::between(const Instruction& source, const Instruct
     if (loop.contains(source.block()) && loop.contains(destination.block())) carried = true;
   const bool source_load = source.opcode() == Opcode::Load, dest_load = destination.opcode() == Opcode::Load;
   const bool source_store = source.opcode() == Opcode::Store, dest_store = destination.opcode() == Opcode::Store;
-  if (source.opcode() == Opcode::Call || destination.opcode() == Opcode::Call ||
+  if (source.isCall() || destination.isCall() ||
       source.isVolatile() || destination.isVolatile()) return {DependenceKind::Unknown, carried};
   if ((!source_load && !source_store) || (!dest_load && !dest_store) || (source_load && dest_load))
     return {DependenceKind::Independent, false};

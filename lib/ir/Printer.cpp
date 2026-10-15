@@ -2,6 +2,7 @@
 #include "nvc/ir/Verifier.h"
 
 #include <map>
+#include <iomanip>
 #include <sstream>
 #include <set>
 #include <stdexcept>
@@ -100,6 +101,15 @@ public:
   std::string reference(const Value& value) const {
     if (value.kind() == ValueKind::ConstantInt)
       return integerText(static_cast<const ConstantInt&>(value));
+    if (value.kind() == ValueKind::NullPointer) return "null";
+    if (value.kind() == ValueKind::ConstantFloat) {
+      std::ostringstream text;
+      text << "0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0')
+           << static_cast<const ConstantFloat&>(value).bits();
+      return text.str();
+    }
+    if (value.kind() == ValueKind::DataConstant)
+      return "@" + quote(static_cast<const DataConstant&>(value).name());
     if (value.kind() == ValueKind::Function)
       return "@" + quote(static_cast<const Function&>(value).name());
     if (value.kind() == ValueKind::GlobalVariable)
@@ -121,6 +131,29 @@ public:
       output_ << op << " " << typed(operand(0)) << ", " << reference(operand(1));
       break;
     }
+    case Opcode::SDiv: case Opcode::SRem: case Opcode::And: case Opcode::Or: case Opcode::Xor:
+    case Opcode::FAdd: case Opcode::FSub: case Opcode::FMul: case Opcode::FDiv: {
+      const char* op = instruction.opcode() == Opcode::SDiv ? "sdiv" : instruction.opcode() == Opcode::SRem ? "srem" :
+        instruction.opcode() == Opcode::And ? "and" : instruction.opcode() == Opcode::Or ? "or" :
+        instruction.opcode() == Opcode::Xor ? "xor" : instruction.opcode() == Opcode::FAdd ? "fadd" :
+        instruction.opcode() == Opcode::FSub ? "fsub" : instruction.opcode() == Opcode::FMul ? "fmul" : "fdiv";
+      output_ << op << " " << typed(operand(0)) << ", " << reference(operand(1)); break;
+    }
+    case Opcode::FNeg: output_ << "fneg " << typed(operand(0)); break;
+    case Opcode::FCmp: {
+      static const char* predicates[] = {"oeq", "une", "olt", "ole", "ogt", "oge", "ord", "uno"};
+      output_ << "fcmp " << predicates[static_cast<unsigned>(instruction.floatPredicate())] << " "
+              << typed(operand(0)) << ", " << reference(operand(1)); break;
+    }
+    case Opcode::SExt: case Opcode::ZExt: case Opcode::Trunc: case Opcode::SIToFP: case Opcode::FPToSI: {
+      const char* op = instruction.opcode() == Opcode::SExt ? "sext" : instruction.opcode() == Opcode::ZExt ? "zext" :
+        instruction.opcode() == Opcode::Trunc ? "trunc" : instruction.opcode() == Opcode::SIToFP ? "sitofp" : "fptosi";
+      output_ << op << " " << typed(operand(0)) << " to " << typeText(instruction.type()); break;
+    }
+    case Opcode::Select:
+      output_ << "select " << typed(operand(0)) << ", " << typed(operand(1)) << ", " << typed(operand(2)); break;
+    case Opcode::PointerOffset:
+      output_ << "getelementptr " << typeText(*instruction.memoryType()) << ", " << typed(operand(0)) << ", " << typed(operand(1)); break;
     case Opcode::ICmp:
       output_ << "icmp " << predicateText(instruction.predicate()) << " "
               << typed(operand(0)) << ", " << reference(operand(1));
@@ -148,6 +181,7 @@ public:
               << typed(operand(0)) << ", " << typed(operand(1));
       break;
     case Opcode::Call:
+    case Opcode::IndirectCall:
       output_ << "call " << typeText(instruction.type()) << " " << reference(operand(0)) << "(";
       for (std::size_t i = 1; i < instruction.operandCount(); ++i) {
         if (i > 1) output_ << ", ";
@@ -191,6 +225,9 @@ std::string print(const Module& module) {
     output << "target datalayout = " << quote(module.target().data_layout) << "\n";
   if (!module.target().triple.empty())
     output << "target triple = " << quote(module.target().triple) << "\n";
+  for (const auto& data : module.dataConstants())
+    output << "\n@" << quote(data->name()) << " = private unnamed_addr constant ["
+           << data->bytes().size() << " x i8] c" << quote(data->bytes()) << ", align 1\n";
   for (const auto& global : module.globals()) {
     const auto& initializer = module.context().integer(global->valueType(), global->initializerBits());
     output << "\n@" << quote(global->name()) << " = "

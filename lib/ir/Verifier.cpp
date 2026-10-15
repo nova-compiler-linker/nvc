@@ -71,11 +71,64 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
       case Opcode::Add:
       case Opcode::Sub:
       case Opcode::Mul:
+      case Opcode::SDiv: case Opcode::SRem: case Opcode::And: case Opcode::Or: case Opcode::Xor:
         if (arity(2) && (!instruction.type().isInteger() ||
                          &instruction.operand(0).type() != &instruction.type() ||
                          &instruction.operand(1).type() != &instruction.type()))
           error(Code::TypeMismatch, "arithmetic operand types do not match the result");
         break;
+      case Opcode::FAdd: case Opcode::FSub: case Opcode::FMul: case Opcode::FDiv:
+        if (arity(2) && (instruction.type().kind() != TypeKind::Double ||
+            &instruction.operand(0).type() != &instruction.type() || &instruction.operand(1).type() != &instruction.type()))
+          error(Code::TypeMismatch, "floating binary operand type mismatch");
+        break;
+      case Opcode::FNeg:
+        if (arity(1) && (instruction.type().kind() != TypeKind::Double || &instruction.operand(0).type() != &instruction.type()))
+          error(Code::TypeMismatch, "invalid floating negation type");
+        break;
+      case Opcode::FCmp:
+        if (arity(2) && (instruction.operand(0).type().kind() != TypeKind::Double ||
+            &instruction.operand(0).type() != &instruction.operand(1).type() ||
+            !instruction.type().isInteger() || instruction.type().bits() != 1 ||
+            instruction.floatPredicate() > FloatPredicate::UNO))
+          error(Code::TypeMismatch, "invalid floating comparison types");
+        break;
+      case Opcode::SExt: case Opcode::ZExt: case Opcode::Trunc: case Opcode::SIToFP: case Opcode::FPToSI:
+        if (arity(1)) {
+          const auto& from = instruction.operand(0).type(); const auto& to = instruction.type();
+          const auto op = instruction.opcode();
+          bool valid = from.isInteger() && to.isInteger() &&
+            ((op == Opcode::Trunc && from.bits() > to.bits()) ||
+             ((op == Opcode::SExt || op == Opcode::ZExt) && from.bits() < to.bits()));
+          valid |= op == Opcode::SIToFP && from.isInteger() && to.kind() == TypeKind::Double;
+          valid |= op == Opcode::FPToSI && from.kind() == TypeKind::Double && to.isInteger();
+          if (!valid) error(Code::TypeMismatch, "invalid cast types");
+        }
+        break;
+      case Opcode::Select:
+        if (arity(3) && (!instruction.operand(0).type().isInteger() || instruction.operand(0).type().bits() != 1 ||
+            !instruction.type().isValueType() || &instruction.operand(1).type() != &instruction.type() ||
+            &instruction.operand(2).type() != &instruction.type())) error(Code::TypeMismatch, "invalid select types");
+        break;
+      case Opcode::PointerOffset:
+        if (arity(2) && (instruction.type().kind() != TypeKind::Pointer || instruction.operand(0).type().kind() != TypeKind::Pointer ||
+            !instruction.operand(1).type().isInteger() || !instruction.memoryType() || !instruction.memoryType()->isStorable() ||
+            &instruction.memoryType()->context() != &function.type().context()))
+          error(Code::TypeMismatch, "invalid dynamic pointer offset");
+        break;
+      case Opcode::IndirectCall: {
+        const auto count = instruction.operandCount();
+        const auto* signature = instruction.memoryType();
+        if (count == 0 || instruction.operand(0).type().kind() != TypeKind::Pointer ||
+            (!instruction.type().isVoid() && !instruction.type().isValueType()) ||
+            (signature ? signature->kind() != TypeKind::Structure || signature->elementCount() != count-1 : count != 1)) {
+          error(Code::OperandShape, "invalid indirect call signature"); break;
+        }
+        if (signature) for (std::size_t a = 1; a < count; ++a)
+          if (&signature->elementType(a-1) != &instruction.operand(a).type())
+            error(Code::TypeMismatch, "indirect call argument type mismatch");
+        break;
+      }
       case Opcode::ICmp:
         if (arity(2)) {
           const auto& type = instruction.operand(0).type();
@@ -87,7 +140,7 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
         }
         break;
       case Opcode::Phi:
-        if (!instruction.type().isFirstClass() || instruction.operandCount() == 0 ||
+        if (!instruction.type().isValueType() || instruction.operandCount() == 0 ||
             instruction.operandCount() % 2 != 0)
           error(Code::InvalidPhi, "phi requires a first-class type and incoming value/block pairs");
         break;
@@ -115,7 +168,7 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
         if (!arity(load ? 1 : 2)) break;
         const auto& address = instruction.operand(load ? 0 : 1);
         const auto& value_type = load ? instruction.type() : instruction.operand(0).type();
-        if (address.type().kind() != TypeKind::Pointer || !value_type.isFirstClass() ||
+        if (address.type().kind() != TypeKind::Pointer || !value_type.isValueType() ||
             instruction.memoryType() != &value_type || (!load && !instruction.type().isVoid()))
           error(Code::TypeMismatch, "invalid scalar memory access type");
         if (address.kind() == ValueKind::Instruction) {
@@ -190,6 +243,11 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
         case ValueKind::GlobalVariable:
           foreign |= &static_cast<const GlobalVariable&>(value).module() != &function.module();
           break;
+        case ValueKind::DataConstant:
+          foreign |= &static_cast<const DataConstant&>(value).module() != &function.module();
+          break;
+        case ValueKind::ConstantFloat:
+        case ValueKind::NullPointer:
         case ValueKind::ConstantInt:
           break;
         }
@@ -305,7 +363,7 @@ std::vector<VerificationDiagnostic> verify(const Module& module) {
       const auto& user = use->user();
       if (instructions.count(&user) == 0) {
         // Context constants may be shared by multiple modules.
-        if (value->kind() != ValueKind::ConstantInt)
+        if (value->kind() != ValueKind::ConstantInt && value->kind() != ValueKind::ConstantFloat && value->kind() != ValueKind::NullPointer)
           diagnostics.push_back({Code::ForeignValue, "module-local value has a user in another module"});
         continue;
       }

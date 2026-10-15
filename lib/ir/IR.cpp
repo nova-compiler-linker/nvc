@@ -77,8 +77,14 @@ ConstantInt::ConstantInt(const Type& type, std::uint64_t bits)
 
 Context::Context()
     : void_(*this, TypeKind::Void), double_(*this, TypeKind::Double),
-      pointer_(*this, TypeKind::Pointer), label_(*this, TypeKind::Label) {}
+      pointer_(*this, TypeKind::Pointer), label_(*this, TypeKind::Label), null_(pointer_) {}
 Context::~Context() = default;
+
+ConstantFloat& Context::floating(std::uint64_t bits) {
+  auto& value = floats_[bits];
+  if (!value) value.reset(new ConstantFloat(double_, bits));
+  return *value;
+}
 
 const Type& Context::intType(unsigned bits) {
   require(bits >= 1 && bits <= 64, "initial IR subset supports integer widths 1..64");
@@ -233,7 +239,7 @@ Instruction& BasicBlock::append(std::unique_ptr<Instruction> instruction) {
 }
 Instruction& BasicBlock::insertPhi(const Type& type) {
   sameContext(type, this->type().context());
-  require(type.isFirstClass(), "phi requires a first-class type");
+  require(type.isValueType(), "phi requires a first-class type");
   auto instruction = std::unique_ptr<Instruction>(
       new Instruction(type, Opcode::Phi, *this, {}, Predicate::EQ));
   auto* result = instruction.get();
@@ -410,12 +416,13 @@ Function& Module::addFunction(std::string name, const Type& result,
   require(std::none_of(functions_.begin(), functions_.end(),
                        [&](const auto& item) { return item->name() == name; }),
           "duplicate function symbol");
+  for (const auto& value : data_) require(value->name() != name, "function collides with data symbol");
   sameContext(result, context_);
-  require(result.isVoid() || result.isFirstClass(), "invalid function result type");
+  require(result.isVoid() || result.isValueType(), "invalid function result type");
   for (auto* type : parameters) {
     require(type != nullptr, "null parameter type");
     sameContext(*type, context_);
-    require(type->isFirstClass(), "invalid function parameter type");
+    require(type->isValueType(), "invalid function parameter type");
   }
   functions_.push_back(std::unique_ptr<Function>(
       new Function(*this, std::move(name), result, parameters, declaration, linkage)));
@@ -429,6 +436,7 @@ GlobalVariable& Module::addGlobal(std::string name, const Type& type, std::uint6
   require(std::none_of(functions_.begin(), functions_.end(), [&](const auto& item) { return item->name() == name; }) &&
           std::none_of(globals_.begin(), globals_.end(), [&](const auto& item) { return item->name() == name; }),
           "duplicate global symbol");
+  for (const auto& value : data_) require(value->name() != name, "global collides with data symbol");
   const auto normalized = context_.integer(type, bits).bits();
   globals_.push_back(std::unique_ptr<GlobalVariable>(new GlobalVariable(
       *this, std::move(name), type, normalized, constant, linkage, unnamed_address)));
@@ -497,6 +505,15 @@ void Module::eraseFunctions(const std::vector<Function*>& functions) {
   if (!functions.empty()) ++revision_;
 }
 
+DataConstant& Module::addData(std::string name, std::string bytes) {
+  require(!name.empty(), "data symbol must not be empty");
+  for (const auto& value : data_) require(value->name() != name, "duplicate data symbol");
+  for (const auto& value : globals_) require(value->name() != name, "duplicate global symbol");
+  for (const auto& value : functions_) require(value->name() != name, "duplicate function symbol");
+  auto value = std::unique_ptr<DataConstant>(new DataConstant(*this, std::move(name), std::move(bytes), context_.pointerType()));
+  data_.push_back(std::move(value)); ++revision_; return *data_.back();
+}
+
 Instruction& Builder::emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,
                            Predicate predicate, const Type* memory_type, bool is_volatile) {
   sameContext(type, block_->type().context());
@@ -512,6 +529,62 @@ Instruction& Builder::arithmetic(Opcode opcode, Value& left, Value& right) {
 Instruction& Builder::add(Value& left, Value& right) { return arithmetic(Opcode::Add, left, right); }
 Instruction& Builder::sub(Value& left, Value& right) { return arithmetic(Opcode::Sub, left, right); }
 Instruction& Builder::mul(Value& left, Value& right) { return arithmetic(Opcode::Mul, left, right); }
+Instruction& Builder::binary(Opcode opcode, Value& left, Value& right) {
+  switch (opcode) {
+  case Opcode::Add: case Opcode::Sub: case Opcode::Mul: case Opcode::SDiv:
+  case Opcode::SRem: case Opcode::And: case Opcode::Or: case Opcode::Xor:
+    return arithmetic(opcode, left, right);
+  case Opcode::FAdd: case Opcode::FSub: case Opcode::FMul: case Opcode::FDiv:
+    require(left.type().kind() == TypeKind::Double && &left.type() == &right.type(), "floating binary type mismatch");
+    return emit(left.type(), opcode, {&left, &right});
+  default: throw std::invalid_argument("unsupported binary opcode");
+  }
+}
+Instruction& Builder::cast(Opcode opcode, Value& value, const Type& destination) {
+  const auto& source = value.type();
+  bool valid = false;
+  if (source.isInteger() && destination.isInteger()) {
+    valid = ((opcode == Opcode::SExt || opcode == Opcode::ZExt) && source.bits() < destination.bits()) ||
+            (opcode == Opcode::Trunc && source.bits() > destination.bits());
+  }
+  valid |= opcode == Opcode::SIToFP && source.isInteger() && destination.kind() == TypeKind::Double;
+  valid |= opcode == Opcode::FPToSI && source.kind() == TypeKind::Double && destination.isInteger();
+  require(valid, "invalid cast types or opcode");
+  return emit(destination, opcode, {&value});
+}
+Instruction& Builder::floatingCompare(FloatPredicate predicate, Value& left, Value& right) {
+  require(left.type().kind() == TypeKind::Double && &left.type() == &right.type(), "floating comparison type mismatch");
+  require(predicate >= FloatPredicate::OEQ && predicate <= FloatPredicate::UNO, "invalid floating predicate");
+  return emit(left.type().context().intType(1), Opcode::FCmp, {&left, &right}, static_cast<Predicate>(predicate));
+}
+Instruction& Builder::floatingNegate(Value& value) {
+  require(value.type().kind() == TypeKind::Double, "fneg requires double");
+  return emit(value.type(), Opcode::FNeg, {&value});
+}
+Instruction& Builder::select(Value& condition, Value& yes, Value& no) {
+  require(condition.type().isInteger() && condition.type().bits() == 1 &&
+          &yes.type() == &no.type() && yes.type().isValueType(), "invalid select types");
+  return emit(yes.type(), Opcode::Select, {&condition, &yes, &no});
+}
+Instruction& Builder::pointerOffset(Value& address, const Type& element, Value& index) {
+  require(address.type().kind() == TypeKind::Pointer && element.isStorable() && index.type().isInteger(), "invalid pointer offset");
+  return emit(element.context().pointerType(), Opcode::PointerOffset, {&address, &index}, Predicate::EQ, &element);
+}
+Instruction& Builder::indirectCall(Value& callee, const Type& result,
+                                  const std::vector<const Type*>& parameters,
+                                  const std::vector<Value*>& arguments) {
+  require(callee.type().kind() == TypeKind::Pointer && (result.isVoid() || result.isValueType()), "invalid indirect call type");
+  require(parameters.size() == arguments.size(), "indirect call arity mismatch");
+  std::vector<Value*> operands{&callee};
+  for (std::size_t i = 0; i < parameters.size(); ++i) {
+    require(parameters[i] && arguments[i] && parameters[i] == &arguments[i]->type(), "indirect argument type mismatch");
+    operands.push_back(arguments[i]);
+  }
+  // Signature is encoded as a struct of parameter types; result is instruction type.
+  const Type* signature = parameters.empty() ? nullptr : &result.context().structureType(parameters);
+  return emit(result, Opcode::IndirectCall, operands, Predicate::EQ, signature);
+}
+
 Instruction& Builder::compare(Predicate predicate, Value& left, Value& right) {
   require(&left.type() == &right.type(), "comparison requires matching types");
   require(left.type().isInteger() ||
@@ -521,7 +594,7 @@ Instruction& Builder::compare(Predicate predicate, Value& left, Value& right) {
   return emit(block_->type().context().intType(1), Opcode::ICmp, {&left, &right}, predicate);
 }
 Instruction& Builder::phi(const Type& type) {
-  require(type.isFirstClass(), "phi requires a first-class type");
+  require(type.isValueType(), "phi requires a first-class type");
   require(std::all_of(block_->instructions().begin(), block_->instructions().end(),
                       [](const auto& instruction) { return instruction->opcode() == Opcode::Phi; }),
           "phi instructions must precede non-phi instructions");
@@ -551,7 +624,7 @@ Instruction& Builder::addressElement(Value& address, const Type& source, const s
   return emit(context.pointerType(), Opcode::GEP, operands, Predicate::EQ, &source);
 }
 Instruction& Builder::load(const Type& type, Value& address, bool is_volatile) {
-  require(type.isFirstClass(), "load requires a first-class result type");
+  require(type.isValueType(), "load requires a first-class result type");
   require(address.type().kind() == TypeKind::Pointer, "load requires a pointer address");
   if (address.kind() == ValueKind::GlobalVariable)
     require(&static_cast<const GlobalVariable&>(address).valueType() == &type, "global load type mismatch");
@@ -565,7 +638,7 @@ Instruction& Builder::load(const Type& type, Value& address, bool is_volatile) {
   return emit(type, Opcode::Load, {&address}, Predicate::EQ, &type, is_volatile);
 }
 Instruction& Builder::store(Value& value, Value& address, bool is_volatile) {
-  require(value.type().isFirstClass(), "store requires a first-class value");
+  require(value.type().isValueType(), "store requires a first-class value");
   require(address.type().kind() == TypeKind::Pointer, "store requires a pointer address");
   if (address.kind() == ValueKind::GlobalVariable) {
     const auto& global = static_cast<const GlobalVariable&>(address);
@@ -604,7 +677,7 @@ Instruction& Builder::conditionalBranch(Value& condition, BasicBlock& yes, Basic
   return emit(block_->type().context().voidType(), Opcode::CondBr, {&condition, &yes, &no});
 }
 Instruction& Builder::ret(Value& value) {
-  require(value.type().isFirstClass() && &value.type() == &block_->function().returnType(),
+  require(value.type().isValueType() && &value.type() == &block_->function().returnType(),
           "return value type mismatch");
   return emit(block_->type().context().voidType(), Opcode::Ret, {&value});
 }

@@ -21,7 +21,8 @@ CallGraph::CallGraph(Module& module) : module_(module) {
         nodes_[f].external_caller = true;
     for (const auto& block : function.blocks())
       for (const auto& instruction : block->instructions())
-        if (instruction->opcode() == Opcode::Call) {
+        if (instruction->opcode() == Opcode::IndirectCall) nodes_[f].calls_external = true;
+        else if (instruction->opcode() == Opcode::Call) {
           const auto& callee = static_cast<const Function&>(instruction->operand(0));
           const auto c = indices_.at(&callee); edges[f].insert(c); reverse[c].insert(f);
           if (callee.isDeclaration()) nodes_[f].calls_external = true;

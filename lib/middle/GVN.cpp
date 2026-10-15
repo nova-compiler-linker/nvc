@@ -28,7 +28,7 @@ std::size_t eliminateRedundantValues(Function& function, FunctionAnalysisManager
     for (const auto& instruction : task.block->instructions()) instructions.push_back(instruction.get());
     for (auto* instruction : instructions) {
       const auto opcode = instruction->opcode();
-      if (opcode == Opcode::Call || instruction->isVolatile()) { memory.clear(); continue; }
+      if (instruction->isCall() || instruction->isVolatile()) { memory.clear(); continue; }
       if (opcode == Opcode::Store) {
         BasicAliasAnalysis aliases(function);
         auto& address = instruction->operand(1);

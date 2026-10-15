@@ -6,7 +6,7 @@ namespace nvc::middle {
 using namespace ir;
 
 bool hasObservableEffect(const Instruction& instruction) noexcept {
-  return instruction.isTerminator() || instruction.opcode() == Opcode::Call ||
+  return instruction.isTerminator() || instruction.isCall() ||
          instruction.opcode() == Opcode::Store ||
          (instruction.opcode() == Opcode::Load && instruction.isVolatile());
 }
