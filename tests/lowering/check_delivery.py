@@ -30,7 +30,7 @@ def main():
         host = run([args.clang, '-dumpmachine'])
         require(host, 'host compiler target')
         runtime = directory/'runtime.o'
-        require(run([args.clang, '-std=c++17', '-c', str(source/'RuntimeFixture.cpp'), '-o', str(runtime)]), 'compile test protocol fixture')
+        require(run([args.clang, '-std=c++17', '-I', str(source.parent.parent/'include'), '-c', str(source/'RuntimeFixture.cpp'), '-o', str(runtime)]), 'compile test protocol fixture')
         cases = {
             'checked_add': ('int entry(int,int);', 'if(argc>1)return entry(2147483647,1); return entry(20,22)==42?0:1;'),
             'checked_div': ('int entry(int,int);', 'if(argc>1)return entry(-2147483647-1,argv[1][0]==\'z\'?0:-1); return entry(84,2)==42?0:1;'),

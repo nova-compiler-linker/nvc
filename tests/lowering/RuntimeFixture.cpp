@@ -9,9 +9,9 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "nvc/runtime/ABI.h"
 
-struct String { const char* data; std::int64_t length; };
-struct Task;
+namespace nova::runtime::v1 {
 struct Scope { Task* owner; std::vector<Task*> children; bool closing = false; };
 struct Task {
   void (*resume)(void*);
@@ -22,6 +22,11 @@ struct Task {
   Task* waiting_stream = nullptr;
   Scope* waiting_scope = nullptr;
 };
+}
+using nova::runtime::v1::String;
+using nova::runtime::v1::Task;
+using nova::runtime::v1::Scope;
+using nova::runtime::v1::Argument;
 namespace {
 std::vector<std::unique_ptr<Task>> tasks;
 std::vector<std::unique_ptr<Scope>> scopes;
@@ -58,8 +63,8 @@ void wake() {
     if (task.waiting_scope && closed(task.waiting_scope)) { task.waiting_scope = nullptr; queue(&task); }
   }
 }
-std::string format(void* raw, int count) {
-  auto* bytes = static_cast<unsigned char*>(raw);
+std::string format(const void* raw, int count) {
+  auto* bytes = static_cast<const unsigned char*>(raw);
   std::string out;
   for (int i = 0; i < count; ++i) {
     std::int32_t tag; std::memcpy(&tag, bytes+i*24, 4);
@@ -89,13 +94,13 @@ void* __nova_rt_v1_allocate(std::int64_t bytes, std::int32_t, const void*, std::
   if(!pointer)std::abort(); heaps.push_back(pointer); return pointer;
 }
 void __nova_rt_v1_borrow_validate(void* pointer, void* owner, std::int32_t) { if(!pointer||!owner) std::abort(); }
-void* __nova_rt_v1_task_create(void(*resume)(void*),std::int64_t size,std::int64_t result,std::int32_t,std::int32_t generator,const void*,std::int32_t) {
+Task* __nova_rt_v1_task_create(void(*resume)(void*),std::int64_t size,std::int64_t result,std::int32_t,std::int32_t generator,const void*,std::int32_t) {
   auto task=std::make_unique<Task>(); task->resume=resume; task->frame.resize(static_cast<std::size_t>(size));
   task->result=static_cast<std::size_t>(result); task->generator=generator!=0; auto* pointer=task.get(); tasks.push_back(std::move(task)); return pointer;
 }
 void* __nova_rt_v1_task_frame(Task* task) { return task->frame.data(); }
 void __nova_rt_v1_task_start(Task* task) { queue(task); }
-void* __nova_rt_v1_scope_enter(Task* task) {
+Scope* __nova_rt_v1_scope_enter(Task* task) {
   auto scope=std::make_unique<Scope>(); scope->owner=task; auto* pointer=scope.get(); scopes.push_back(std::move(scope)); return pointer;
 }
 void __nova_rt_v1_scope_register(Scope* scope,Task* task,std::int32_t) {
@@ -125,12 +130,12 @@ bool __nova_rt_v1_stream_abandon(Task* task,void* frame) {
   if(!task||task->done)return true;
   abandon(task); taskFor(frame)->waiting_task=task; return false;
 }
-String __nova_rt_v1_format(void* args,std::int32_t count) {
+String __nova_rt_v1_format(const Argument* args,std::int32_t count) {
   auto text=format(args,count);
   auto* data=static_cast<char*>(__nova_rt_v1_allocate(static_cast<std::int64_t>(text.size()),1,nullptr,0,0,1));
   std::memcpy(data,text.data(),text.size()); return {data,static_cast<std::int64_t>(text.size())};
 }
-void __nova_rt_v1_write(void* args,std::int32_t count,std::int32_t newline) {
+void __nova_rt_v1_write(const Argument* args,std::int32_t count,std::int32_t newline) {
   auto text=format(args,count); std::fwrite(text.data(),1,text.size(),stdout); if(newline)std::fputc('\n',stdout);
 }
 void __nova_rt_v1_input(std::int32_t,void*) { std::abort(); } // no input tests use this stub
@@ -146,4 +151,5 @@ std::int32_t nvc_test_run(Task* task) {
   for(void* pointer:heaps)std::free(pointer); heaps.clear(); scopes.clear(); tasks.clear(); ready.clear();
   return result;
 }
+std::int32_t __nova_rt_v1_run_main(Task* task) { return nvc_test_run(task); }
 }
