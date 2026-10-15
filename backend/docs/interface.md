@@ -1,5 +1,7 @@
 # Nova backend integration contract (draft v0.1)
 
+Documentation: [English](interface.md) | [简体中文](interface.zh-CN.md)
+
 ## Frozen for the first milestone
 
 - Input: LLVM 18 bitcode/text with fully lowered Nova semantics.

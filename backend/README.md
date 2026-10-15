@@ -1,5 +1,7 @@
 # Nova LLVM codegen backend (M0)
 
+Documentation: [English](README.md) | [简体中文](README.zh-CN.md)
+
 This folder is the initial **LLVM code-generation backend** of `nvc`.
 Input: fully lowered **LLVM 18 IR** (`.ll` textual or `.bc` bitcode).
 Output: **x86-64 Linux ELF64 relocatable object** (`.o`), or assembly (`.s`).
