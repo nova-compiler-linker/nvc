@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <istream>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -78,6 +79,22 @@ struct Diagnostic {
   std::vector<FixIt> fixes;
   std::vector<Note> notes;
   std::vector<Frame> context; // outermost -> innermost, rendered in reverse
+  std::string format; // untranslated fallback and arguments retained for i18n
+  std::vector<std::string> arguments;
+};
+
+// UTF-8 key=value packs. No process locale/global state; each sink chooses a pack.
+// Unknown keys fall back to the registered English template. Argument indices
+// must match the fallback, but translations may reorder/repeat arguments.
+class Catalog final {
+public:
+  static Catalog load(std::istream& input);
+  void add(std::string key, std::string value);
+  std::string format(std::string_view key, std::string_view fallback,
+                     const std::vector<std::string>& arguments = {}) const;
+  std::string render(const Diagnostic& diagnostic) const;
+private:
+  std::map<std::string, std::string, std::less<>> messages_;
 };
 
 // A builder owns its data. build() transfers it; destruction never emits.
@@ -151,21 +168,24 @@ struct TextOptions {
 };
 class TextConsumer final : public Consumer {
 public:
-  TextConsumer(std::ostream& output, TextOptions options = {});
+  TextConsumer(std::ostream& output, TextOptions options = {}, Catalog catalog = {});
   void handle(const Diagnostic& diagnostic) override;
 private:
   void message(const Position&, Level, const std::string&, const std::string& suffix,
                const std::vector<LocatedRange>& ranges = {});
   std::ostream& output_;
   TextOptions options_;
+  Catalog catalog_;
 };
 // One complete JSON object per line, including notes, ranges and fix-its.
 class JsonConsumer final : public Consumer {
 public:
-  explicit JsonConsumer(std::ostream& output) : output_(output) {}
+  explicit JsonConsumer(std::ostream& output, Catalog catalog = {})
+      : output_(output), catalog_(std::move(catalog)) {}
   void handle(const Diagnostic& diagnostic) override;
 private:
   std::ostream& output_;
+  Catalog catalog_;
 };
 struct EngineOptions {
   bool warnings_as_errors = false;

@@ -4,6 +4,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <set>
 
 namespace nvc::diagnostics {
 namespace {
@@ -211,7 +212,7 @@ const Definition& Registry::get(std::string_view id) const {
   return it->second;
 }
 DiagnosticBuilder::DiagnosticBuilder(const Definition& def, Position location)
-    : diagnostic_{def.id, def.level, def.category, def.group, {}, std::move(location), {}, {}, {}, {}}, format_(def.format) {}
+    : diagnostic_{def.id, def.level, def.category, def.group, {}, std::move(location), {}, {}, {}, {}, {}, {}}, format_(def.format) {}
 DiagnosticBuilder& DiagnosticBuilder::range(LocatedRange range) {
   validateRange(range); diagnostic_.ranges.push_back(std::move(range)); return *this;
 }
@@ -226,6 +227,8 @@ DiagnosticBuilder& DiagnosticBuilder::context(Frame frame) {
 }
 Diagnostic DiagnosticBuilder::build() const {
   Diagnostic out = diagnostic_;
+  out.format = format_;
+  out.arguments = arguments_;
   std::vector<bool> used(arguments_.size(), false);
   for (const auto& token : parse(format_)) {
     if (!token.argument) out.message += token.text;
@@ -255,7 +258,8 @@ const Failure& Result<void>::error() const {
   return *failure_;
 }
 
-TextConsumer::TextConsumer(std::ostream& output, TextOptions options) : output_(output), options_(options) {
+TextConsumer::TextConsumer(std::ostream& output, TextOptions options, Catalog catalog)
+    : output_(output), options_(options), catalog_(std::move(catalog)) {
   if (!options.tab_width || options.tab_width > 64) throw std::invalid_argument("tab width must be 1..64");
 }
 void TextConsumer::message(const Position& pos, Level level, const std::string& text,
@@ -268,7 +272,7 @@ void TextConsumer::message(const Position& pos, Level level, const std::string& 
   const char* color = level == Level::Warning ? "\033[1;35m" :
                       level == Level::Error || level == Level::Fatal ? "\033[1;31m" : "\033[1;36m";
   if (options_.color) output_ << color;
-  output_ << levelName(level) << ':';
+  output_ << catalog_.format(std::string("ui.level.") + (level == Level::Fatal ? "fatal" : levelName(level)), levelName(level)) << ':';
   if (options_.color) output_ << "\033[0m";
   output_ << ' ' << escaped(text) << suffix << '\n';
   if (!pos.has_source || !pos.line || !pos.column) return;
@@ -298,22 +302,22 @@ void TextConsumer::handle(const Diagnostic& diagnostic) {
   if (options_.show_category) suffix += ", " + escaped(diagnostic.category);
   if (!diagnostic.group.empty()) suffix += ", -W" + escaped(diagnostic.group);
   suffix += ']';
-  message(diagnostic.location, diagnostic.level, diagnostic.message, suffix, diagnostic.ranges);
+  message(diagnostic.location, diagnostic.level, catalog_.render(diagnostic), suffix, diagnostic.ranges);
   for (const auto& note : diagnostic.notes) message(note.location, Level::Note, note.message, {});
   for (const auto& fix : diagnostic.fixes) {
-    std::string action = "replace range with '" + fix.replacement + "'";
+    std::string action = catalog_.format("ui.fix.replace", "replace range with '%0'", {fix.replacement});
     if (fix.range.begin.line == fix.range.end.line && fix.range.begin.column == fix.range.end.column)
-      action = "insert '" + fix.replacement + "'";
-    else if (fix.replacement.empty()) action = "remove range";
-    message(fix.range.begin, Level::Note, "fix-it: " + action, {}, {fix.range});
+      action = catalog_.format("ui.fix.insert", "insert '%0'", {fix.replacement});
+    else if (fix.replacement.empty()) action = catalog_.format("ui.fix.remove", "remove range");
+    message(fix.range.begin, Level::Note, catalog_.format("ui.fix", "fix-it: %0", {action}), {}, {fix.range});
   }
   for (auto it = diagnostic.context.rbegin(); it != diagnostic.context.rend(); ++it)
-    message(it->location, Level::Note, "while processing " + it->kind + " '" + it->name + "'", {});
+    message(it->location, Level::Note, catalog_.format("ui.context", "while processing %0 '%1'", {catalog_.format("ui.kind." + it->kind, it->kind), it->name}), {});
 }
 void JsonConsumer::handle(const Diagnostic& d) {
   output_ << "{\"id\":" << quote(d.id) << ",\"level\":" << quote(levelName(d.level))
           << ",\"category\":" << quote(d.category) << ",\"group\":" << quote(d.group)
-          << ",\"message\":" << quote(d.message) << ",\"location\":";
+          << ",\"message\":" << quote(catalog_.render(d)) << ",\"location\":";
   jsonPosition(output_, d.location);
   output_ << ",\"ranges\":[";
   for (std::size_t i = 0; i < d.ranges.size(); ++i) { if (i) output_ << ','; jsonRange(output_, d.ranges[i]); }
