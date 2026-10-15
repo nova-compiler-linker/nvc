@@ -1,0 +1,56 @@
+# Nova LLVM codegen backend (M0)
+
+This folder is the initial **LLVM code-generation backend** of `nvc`.
+Input: fully lowered **LLVM 18 IR** (`.ll` textual or `.bc` bitcode).
+Output: **x86-64 Linux ELF64 relocatable object** (`.o`), or assembly (`.s`).
+
+The backend reuses LLVM's existing instruction selection, register allocation,
+assembly and object emission. It does **not** implement Nova language lowering,
+type checking, class layouts, runtime/GC, name mangling, object ABI metadata,
+or linking. Until `nvld` is ready, tests use Clang + LLD.
+
+## Build and test
+
+Requirements: CMake >= 3.20, C++17 compiler, LLVM **18** headers,
+`llvm-config-18`, the shared `libLLVM-18` library, Python 3 and
+Clang + LLD for execution smoke tests.
+
+~~~sh
+cmake -S backend -B backend/build -DCMAKE_BUILD_TYPE=Release
+cmake --build backend/build --parallel 2
+ctest --test-dir backend/build --output-on-failure
+~~~
+
+~~~sh
+backend/build/nova-llvm-backend -i input.ll -o input.o
+backend/build/nova-llvm-backend -i input.ll -o input.s --emit asm
+~~~
+
+To inspect generated relocations: `readelf -r input.o` and `objdump -dr input.o`.
+
+## Integration contract
+
+- **Target**: `x86_64-unknown-linux-gnu`, static relocation model, small code model.
+  Currently tested on native Linux x86-64 (not a cross-compiler).
+- **Ownership**: front/middle-end are responsible for **all Nova semantics** before
+  LLVM IR enters this component: overflow traps, bounds checks, object/vtable
+  accesses, async lowering and runtime calls.
+- **IR validation**: parse errors, malformed modules, mismatched target triples
+  and explicit DataLayout mismatches are rejected; absent layout/triple are
+  completed from LLVM's `TargetMachine`.
+- **No language ABI invention**: front/middle-end and runtime owners must freeze
+  the Nova function signatures, object layout, GC root protocol and mangled names.
+  This tool will preserve their emitted declarations/definitions.
+- **Linker handoff**: standard ELF `ET_REL` (`.o`); a future `nvld` must
+  support the actual relocations and sections used by LLVM.
+- **Optimizations**: `--opt 0..3` adjusts LLVM **codegen** optimization only;
+  IR optimizations belong to the middle-end and are not rerun here.
+
+See [interface agreement](docs/interface.md).
+
+## Planned integration
+
+The future `nvc` driver can invoke this executable or extract its code-generation
+implementation behind a backend interface. The main branch currently has no
+integrated compiler driver; integration should be coordinated with the front/middle-end
+owners without duplicating argument parsing or target configuration.
