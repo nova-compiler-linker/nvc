@@ -177,6 +177,8 @@ PipelineResult PassManager::run(ir::Module& module) const {
         execution.inserted_phis += transformed.inserted_phis;
         analyses.invalidate(*function, true);
       }
+    } else {
+      throw std::logic_error("registered pass has no runner: " + name);
     }
     requireVerified(module, "invalid output after " + name);
     result.changed |= execution.changed;

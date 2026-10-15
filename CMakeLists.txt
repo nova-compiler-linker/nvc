@@ -41,6 +41,8 @@ endif()
 
 add_executable(nvc-mem2reg-demo tools/mem2reg_demo.cpp)
 target_link_libraries(nvc-mem2reg-demo PRIVATE nvc_middle)
+add_executable(nvc-pass-demo tools/pass_demo.cpp)
+target_link_libraries(nvc-pass-demo PRIVATE nvc_middle)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -53,7 +55,8 @@ if(BUILD_TESTING)
   add_executable(nvc-optimization-tests tests/middle/optimization_test.cpp)
   target_link_libraries(nvc-optimization-tests PRIVATE nvc_middle)
   add_test(NAME middle.optimizations COMMAND nvc-optimization-tests)
-  set_tests_properties(middle.ir middle.passes middle.optimizations PROPERTIES TIMEOUT 30)
+  add_test(NAME middle.pipeline-demo COMMAND nvc-pass-demo)
+  set_tests_properties(middle.ir middle.passes middle.optimizations middle.pipeline-demo PROPERTIES TIMEOUT 30)
   add_custom_target(check
     COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure
     DEPENDS nvc-ir-tests nvc-pass-tests nvc-optimization-tests

@@ -48,4 +48,9 @@ build_program tools/ir_demo.cpp ir-demo "$@"
 build_program tools/mem2reg_demo.cpp mem2reg-demo "$@"
 "$build_dir/mem2reg-demo" --before > "$build_dir/memory.ll"
 "$build_dir/mem2reg-demo" > "$build_dir/ssa.ll"
+build_program tools/pass_demo.cpp pass-demo "$@"
+"$build_dir/pass-demo" > "$build_dir/pipeline.ll" 2> "$build_dir/pipeline.log"
+"$build_dir/pass-demo" --list-passes > "$build_dir/passes.txt"
+test "$(wc -l < "$build_dir/passes.txt")" -eq 36
 echo 'IR and mem2reg demos generated and verified'
+echo 'All 36 registered passes and the integration demo verified'

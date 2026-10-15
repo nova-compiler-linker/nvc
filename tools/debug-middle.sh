@@ -6,8 +6,8 @@ cd "$root_dir"
 target=${1:-nvc-mem2reg-demo}
 if [ "$#" -gt 0 ]; then shift; fi
 case "$target" in
-  nvc-ir-demo|nvc-mem2reg-demo|nvc-ir-tests|nvc-pass-tests) ;;
-  *) echo 'Expected nvc-ir-demo, nvc-mem2reg-demo, nvc-ir-tests or nvc-pass-tests' >&2; exit 2 ;;
+  nvc-ir-demo|nvc-mem2reg-demo|nvc-pass-demo|nvc-ir-tests|nvc-pass-tests|nvc-optimization-tests) ;;
+  *) echo 'Expected a middle-end demo or test executable' >&2; exit 2 ;;
 esac
 
 # Prefer the matching Homebrew debugger; LLDB is a separate formula.
