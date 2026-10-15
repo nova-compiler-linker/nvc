@@ -1,0 +1,173 @@
+#include "nvc/ir/Printer.h"
+#include "nvc/ir/Verifier.h"
+
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+namespace nvc::ir {
+namespace {
+std::string quote(const std::string& text) {
+  static constexpr char hex[] = "0123456789ABCDEF";
+  std::string result = "\"";
+  for (unsigned char byte : text) {
+    if (byte >= 32 && byte <= 126 && byte != '"' && byte != '\\') {
+      result += static_cast<char>(byte);
+    } else {
+      result += '\\';
+      result += hex[byte >> 4];
+      result += hex[byte & 15];
+    }
+  }
+  return result + '"';
+}
+
+std::string typeText(const Type& type) {
+  switch (type.kind()) {
+  case TypeKind::Void: return "void";
+  case TypeKind::Integer: return "i" + std::to_string(type.bits());
+  case TypeKind::Double: return "double";
+  case TypeKind::Pointer: return "ptr";
+  case TypeKind::Label: return "label";
+  }
+  throw std::logic_error("unknown IR type");
+}
+
+std::string integerText(const ConstantInt& constant) {
+  const auto width = constant.type().bits();
+  const auto bits = constant.bits();
+  if (width == 1 || (bits & (std::uint64_t{1} << (width - 1))) == 0)
+    return std::to_string(bits);
+  // Unsigned arithmetic avoids signed overflow, including INT64_MIN.
+  const auto magnitude = width == 64 ? std::uint64_t{0} - bits
+                                     : (std::uint64_t{1} << width) - bits;
+  return "-" + std::to_string(magnitude);
+}
+
+const char* predicateText(Predicate predicate) {
+  switch (predicate) {
+  case Predicate::EQ: return "eq";
+  case Predicate::NE: return "ne";
+  case Predicate::SLT: return "slt";
+  case Predicate::SLE: return "sle";
+  case Predicate::SGT: return "sgt";
+  case Predicate::SGE: return "sge";
+  case Predicate::ULT: return "ult";
+  case Predicate::ULE: return "ule";
+  case Predicate::UGT: return "ugt";
+  case Predicate::UGE: return "uge";
+  }
+  throw std::logic_error("unknown comparison predicate");
+}
+
+class FunctionPrinter {
+public:
+  FunctionPrinter(std::ostream& output, const Function& function) : output_(output) {
+    for (const auto& argument : function.arguments())
+      names_[argument.get()] = "%arg" + std::to_string(argument->index());
+    std::size_t block_index = 0, value_index = 0;
+    for (const auto& block : function.blocks()) {
+      names_[block.get()] = "%bb" + std::to_string(block_index++);
+      for (const auto& instruction : block->instructions())
+        if (!instruction->type().isVoid())
+          names_[instruction.get()] = "%v" + std::to_string(value_index++);
+    }
+  }
+
+  std::string reference(const Value& value) const {
+    if (value.kind() == ValueKind::ConstantInt)
+      return integerText(static_cast<const ConstantInt&>(value));
+    if (value.kind() == ValueKind::Function)
+      return "@" + quote(static_cast<const Function&>(value).name());
+    return names_.at(&value);
+  }
+  std::string typed(const Value& value) const { return typeText(value.type()) + " " + reference(value); }
+
+  void instruction(const Instruction& instruction) {
+    output_ << "  ";
+    if (!instruction.type().isVoid()) output_ << reference(instruction) << " = ";
+    auto operand = [&](std::size_t i) -> const Value& { return instruction.operand(i); };
+    switch (instruction.opcode()) {
+    case Opcode::Add:
+    case Opcode::Sub:
+    case Opcode::Mul: {
+      const char* op = instruction.opcode() == Opcode::Add ? "add" :
+                       instruction.opcode() == Opcode::Sub ? "sub" : "mul";
+      output_ << op << " " << typed(operand(0)) << ", " << reference(operand(1));
+      break;
+    }
+    case Opcode::ICmp:
+      output_ << "icmp " << predicateText(instruction.predicate()) << " "
+              << typed(operand(0)) << ", " << reference(operand(1));
+      break;
+    case Opcode::Phi:
+      output_ << "phi " << typeText(instruction.type()) << " ";
+      for (std::size_t i = 0; i < instruction.operandCount(); i += 2) {
+        if (i) output_ << ", ";
+        output_ << "[ " << reference(operand(i)) << ", " << reference(operand(i + 1)) << " ]";
+      }
+      break;
+    case Opcode::Call:
+      output_ << "call " << typeText(instruction.type()) << " " << reference(operand(0)) << "(";
+      for (std::size_t i = 1; i < instruction.operandCount(); ++i) {
+        if (i > 1) output_ << ", ";
+        output_ << typed(operand(i));
+      }
+      output_ << ")";
+      break;
+    case Opcode::Br:
+      output_ << "br " << typed(operand(0));
+      break;
+    case Opcode::CondBr:
+      output_ << "br " << typed(operand(0)) << ", " << typed(operand(1)) << ", " << typed(operand(2));
+      break;
+    case Opcode::Ret:
+      output_ << "ret " << (instruction.operandCount() ? typed(operand(0)) : "void");
+      break;
+    case Opcode::Unreachable:
+      output_ << "unreachable";
+      break;
+    }
+    output_ << "\n";
+  }
+
+private:
+  std::ostream& output_;
+  std::map<const Value*, std::string> names_;
+};
+} // namespace
+
+std::string print(const Module& module) {
+  const auto diagnostics = verify(module);
+  if (!diagnostics.empty())
+    throw std::invalid_argument("cannot print invalid IR: " + diagnostics.front().message);
+  std::ostringstream output;
+  output << "source_filename = " << quote(module.name()) << "\n";
+  if (!module.target().data_layout.empty())
+    output << "target datalayout = " << quote(module.target().data_layout) << "\n";
+  if (!module.target().triple.empty())
+    output << "target triple = " << quote(module.target().triple) << "\n";
+  for (const auto& function : module.functions()) {
+    output << "\n" << (function->isDeclaration() ? "declare " : "define ")
+           << typeText(function->returnType()) << " @" << quote(function->name()) << "(";
+    for (std::size_t i = 0; i < function->arguments().size(); ++i) {
+      if (i) output << ", ";
+      output << typeText(function->argument(i).type());
+      if (!function->isDeclaration()) output << " %arg" << i;
+    }
+    if (function->isDeclaration()) {
+      output << ")\n";
+      continue;
+    }
+    output << ") {\n";
+    FunctionPrinter printer(output, *function);
+    for (const auto& block : function->blocks()) {
+      output << printer.reference(*block).substr(1) << ":\n";
+      for (const auto& instruction : block->instructions()) printer.instruction(*instruction);
+    }
+    output << "}\n";
+  }
+  return output.str();
+}
+
+} // namespace nvc::ir

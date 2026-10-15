@@ -1,1 +1,5 @@
 /docs/spec/nova-lang-2026-main/
+/build/
+/build-*/
+/.cache/
+.DS_Store

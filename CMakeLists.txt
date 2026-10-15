@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.16)
+project(nvc LANGUAGES CXX)
+
+add_library(nvc_ir STATIC lib/ir/IR.cpp lib/ir/Verifier.cpp lib/ir/Printer.cpp)
+target_include_directories(nvc_ir PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(nvc_ir PUBLIC cxx_std_17)
+set_target_properties(nvc_ir PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+  target_compile_options(nvc_ir PRIVATE /W4)
+else()
+  target_compile_options(nvc_ir PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_executable(nvc-ir-demo tools/ir_demo.cpp)
+target_link_libraries(nvc-ir-demo PRIVATE nvc_ir)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(nvc-ir-tests tests/middle/ir_test.cpp)
+  target_link_libraries(nvc-ir-tests PRIVATE nvc_ir)
+  add_test(NAME middle.ir COMMAND nvc-ir-tests)
+endif()
