@@ -868,6 +868,51 @@ void instnamerRealNamesAndCollisions() {
   try { second.setLocalName("arg1"); } catch (const std::invalid_argument&) { failed = true; }
   CHECK(failed && !run(f.module, "instnamer").changed);
 }
+void allPassesIntegrationWithLoopAndEffects() {
+  Fixture f;
+  auto& global = f.module.addGlobal("initial", f.i32, 3, false, Linkage::Internal);
+  auto& effect = f.module.addFunction("effect", f.i32, {&f.i32}, true);
+  auto& helper = f.module.addFunction("helper", f.i32, {&f.i32}, false, Linkage::Internal);
+  const auto debug_type = f.module.addDebugRecord(DebugRecordKind::Type, "i32");
+  const auto variable = f.module.addDebugRecord(DebugRecordKind::Variable, "effect", {debug_type});
+  f.module.addDebugRecord(DebugRecordKind::Type, "unused");
+  Builder b(helper.addBlock()); auto& call = b.call(effect, {&helper.argument(0)});
+  call.setSourceLocation({"integration.nova", 17, 3}); call.setDebugReferences({variable});
+  b.ret(b.add(call, f.number(1)));
+  auto& fn = f.module.addFunction("entry", f.i32, {&f.i32, &f.i32});
+  auto& entry = fn.addBlock(); auto& header = fn.addBlock(); auto& body = fn.addBlock(); auto& exit = fn.addBlock();
+  b.setInsertPoint(entry); auto& index = b.allocate(f.i32); auto& total = b.allocate(f.i32);
+  b.store(f.number(0), index); b.store(b.load(f.i32, global), total); b.branch(header);
+  b.setInsertPoint(header); auto& test = b.compare(Predicate::ULT, b.load(f.i32, index), fn.argument(0));
+  b.conditionalBranch(test, body, exit);
+  b.setInsertPoint(body); auto& current = b.load(f.i32, index); auto& invoked = b.call(helper, {&current});
+  auto& addition = b.add(invoked, fn.argument(1));
+  b.store(b.add(b.load(f.i32, total), addition), total);
+  b.store(b.add(current, f.number(1)), index); b.branch(header);
+  b.setInsertPoint(exit); b.ret(b.load(f.i32, total));
+  std::vector<std::uint64_t> trace; nvc::test::CallHandler handler;
+  handler = [&](const Function& function, const std::vector<std::uint64_t>& args) -> std::uint64_t {
+    if (!function.isDeclaration()) return execute(function, args, handler);
+    trace.push_back(args.at(0)); return args.at(0) * 2;
+  };
+  std::vector<std::vector<std::uint64_t>> inputs{{0, 0}, {1, 7}, {9, 19}, {13, 0xffffffff}};
+  std::vector<std::uint64_t> expected; std::vector<std::vector<std::uint64_t>> expected_traces;
+  for (const auto& input : inputs) {
+    trace.clear(); expected.push_back(execute(fn, input, handler)); expected_traces.push_back(trace);
+  }
+  PassManager pipeline; pipeline.setExportedSymbols({"entry"});
+  for (auto name : PassManager::retainedNames()) pipeline.add(name);
+  CHECK(pipeline.run(f.module).executions.size() == 36);
+  for (std::size_t i = 0; i < inputs.size(); ++i) {
+    trace.clear(); CHECK(execute(fn, inputs[i], handler) == expected[i] && trace == expected_traces[i]);
+  }
+  bool source_retained = false;
+  for (const auto& function : f.module.functions())
+    for (const auto& block : function->blocks())
+      for (const auto& instruction : block->instructions())
+        if (instruction->sourceLocation() && instruction->sourceLocation()->line == 17) source_retained = true;
+  CHECK(source_retained && print(f.module).find("integration.nova") != std::string::npos);
+}
 } // namespace
 
 int main() {
@@ -916,7 +961,8 @@ int main() {
       {"constmerge preserves address identity visibility and type", constmergeAddressIdentityAndType},
       {"internalize explicit exports and globaldce integration", internalizeRequiresExplicitExports},
       {"strip-dead-debug-info cycles and diagnostic source", stripDeadDebugCyclesPreservesSource},
-      {"instnamer real names collision avoidance and stability", instnamerRealNamesAndCollisions}};
+      {"instnamer real names collision avoidance and stability", instnamerRealNamesAndCollisions},
+      {"all 36 passes loop calls source and effect integration", allPassesIntegrationWithLoopAndEffects}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

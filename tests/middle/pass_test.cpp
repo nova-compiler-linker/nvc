@@ -372,6 +372,10 @@ void differentialDags() {
     }
     CHECK(promote(f.module).changed);
     CHECK(count(function, Opcode::Alloca) + count(function, Opcode::Load) + count(function, Opcode::Store) == 0);
+    PassManager all;
+    all.setExportedSymbols({"dag"});
+    for (auto name : PassManager::retainedNames()) all.add(name);
+    CHECK(all.run(f.module).executions.size() == 36);
     for (std::size_t i = 0; i < inputs.size(); ++i) CHECK(execute(function, inputs[i]) == expected[i]);
   }
 }
