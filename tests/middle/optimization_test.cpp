@@ -462,6 +462,29 @@ void dependenceDirectionsAndLoopCarrying() {
   CHECK(!run(f.module, "da").changed);
   again.setOperand(0, f.number(7)); CHECK(!da->fresh());
 }
+void licmInvariantChains() {
+  Fixture f;
+  auto& fn = f.module.addFunction("invariants", f.i32, {&f.i32, &f.i32});
+  auto& entry = fn.addBlock(); auto& header = fn.addBlock(); auto& body = fn.addBlock(); auto& exit = fn.addBlock();
+  Builder b(entry); b.branch(header);
+  b.setInsertPoint(header); auto& index = b.phi(f.i32); auto& total = b.phi(f.i32);
+  index.addIncoming(f.number(0), entry); total.addIncoming(f.number(0), entry);
+  auto& condition = b.compare(Predicate::ULT, index, fn.argument(0)); b.conditionalBranch(condition, body, exit);
+  b.setInsertPoint(body); auto& invariant = b.mul(fn.argument(1), f.number(3));
+  auto& chain = b.add(invariant, f.number(1)); auto& sum = b.add(total, chain);
+  auto& inc = b.add(index, f.number(1)); b.branch(header);
+  index.addIncoming(inc, body); total.addIncoming(sum, body);
+  b.setInsertPoint(exit); b.ret(total);
+  std::vector<std::vector<std::uint64_t>> inputs{{0, 7}, {1, 7}, {10, 7}, {3, 0xffffffff}};
+  std::vector<std::uint64_t> before;
+  for (const auto& input : inputs) before.push_back(execute(fn, input));
+  const auto cfg = fn.cfgRevision();
+  CHECK(run(f.module, "licm").executions[0].hoisted_instructions == 2);
+  CHECK(count(fn, Opcode::Mul) == 1 && entry.instructions()[0]->opcode() == Opcode::Mul);
+  CHECK(fn.cfgRevision() == cfg);
+  for (std::size_t i = 0; i < inputs.size(); ++i) CHECK(execute(fn, inputs[i]) == before[i]);
+  CHECK(!run(f.module, "licm").changed);
+}
 } // namespace
 
 int main() {
@@ -488,7 +511,8 @@ int main() {
       {"loop-simplify preheader latch exit phis", loopSimplifyEdgesAndPhis},
       {"loop-rotate zero trip state and exits", loopRotateZeroTripAndState},
       {"scalar-evolution recurrence and wrapping bounds", scalarEvolutionRecurrencesAndBounds},
-      {"da memory directions and loop carrying", dependenceDirectionsAndLoopCarrying}};
+      {"da memory directions and loop carrying", dependenceDirectionsAndLoopCarrying},
+      {"licm invariant chains and zero trip", licmInvariantChains}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

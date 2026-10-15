@@ -188,4 +188,46 @@ std::size_t rotateLoops(Function& function, FunctionAnalysisManager& analyses) {
   }
 }
 
+std::size_t hoistLoopInvariants(Function& function, FunctionAnalysisManager& analyses) {
+  if (function.isDeclaration()) return 0;
+  const auto info = analyses.loopInfo(function);
+  const auto dominators = analyses.dominatorTree(function);
+  std::vector<NaturalLoop> loops = info->loops();
+  std::stable_sort(loops.begin(), loops.end(), [](const auto& a, const auto& b) { return a.depth > b.depth; });
+  std::size_t hoisted = 0;
+  for (const auto& loop : loops) {
+    if (!loop.preheader) continue;
+    auto& preheader = *const_cast<BasicBlock*>(loop.preheader);
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      std::vector<Instruction*> candidates;
+      for (const auto* block : loop.blocks)
+        for (const auto& instruction : block->instructions()) {
+          const auto opcode = instruction->opcode();
+          if (opcode != Opcode::Add && opcode != Opcode::Sub && opcode != Opcode::Mul &&
+              opcode != Opcode::ICmp && opcode != Opcode::GEP) continue;
+          bool invariant = true;
+          for (std::size_t i = 0; i < instruction->operandCount(); ++i) {
+            const auto& operand = instruction->operand(i);
+            if (operand.kind() != ValueKind::Instruction) continue;
+            const auto& definition = static_cast<const Instruction&>(operand);
+            if (loop.contains(definition.block()) || !dominators->dominates(definition.block(), preheader))
+              invariant = false;
+          }
+          if (invariant) candidates.push_back(instruction.get());
+        }
+      for (auto* instruction : candidates) {
+        std::vector<Value*> operands;
+        for (std::size_t i = 0; i < instruction->operandCount(); ++i) operands.push_back(&instruction->operand(i));
+        auto& replacement = preheader.cloneBeforeTerminator(*instruction, operands);
+        instruction->replaceAllUsesWith(replacement);
+        instruction->block().erase(*instruction); ++hoisted; changed = true;
+      }
+    }
+  }
+  analyses.invalidate(function, true);
+  return hoisted;
+}
+
 } // namespace nvc::middle

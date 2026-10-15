@@ -177,6 +177,7 @@ public:
   // Inserts after existing phis, including in an already terminated block.
   Instruction& insertPhi(const Type& type);
   Instruction& insertAlloca(const Type& type);
+  Instruction& cloneBeforeTerminator(const Instruction& source, const std::vector<Value*>& operands);
   void erase(Instruction& instruction);
 
 private:
@@ -275,6 +276,8 @@ public:
   Instruction& ret(Value& value);
   Instruction& retVoid();
   Instruction& unreachable();
+  // Clone a non-phi, non-terminator operation with explicitly remapped operands.
+  Instruction& clone(const Instruction& source, const std::vector<Value*>& operands);
 
 private:
   Instruction& arithmetic(Opcode opcode, Value& left, Value& right);

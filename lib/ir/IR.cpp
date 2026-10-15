@@ -213,6 +213,18 @@ Instruction& BasicBlock::insertAlloca(const Type& type) {
   function_.noteMutation(false);
   return *result;
 }
+Instruction& BasicBlock::cloneBeforeTerminator(const Instruction& source, const std::vector<Value*>& operands) {
+  require(terminated() && !source.isTerminator() && source.opcode() != Opcode::Phi,
+          "clone requires a non-phi operation and a destination terminator");
+  sameContext(source.type(), type().context());
+  require(operands.size() == source.operandCount(), "cloned operand count mismatch");
+  auto instruction = std::unique_ptr<Instruction>(new Instruction(source.type(), source.opcode(),
+      *this, operands, source.predicate(), source.memoryType(), source.isVolatile()));
+  auto* result = instruction.get();
+  instructions_.insert(instructions_.end() - 1, std::move(instruction));
+  function_.noteMutation(false);
+  return *result;
+}
 void BasicBlock::erase(Instruction& instruction) {
   require(&instruction.block() == this, "instruction is in another block");
   require(instruction.uses().empty(), "cannot erase an instruction with live uses");
@@ -411,6 +423,11 @@ Instruction& Builder::retVoid() {
 }
 Instruction& Builder::unreachable() {
   return emit(block_->type().context().voidType(), Opcode::Unreachable, {});
+}
+Instruction& Builder::clone(const Instruction& source, const std::vector<Value*>& operands) {
+  require(!source.isTerminator() && source.opcode() != Opcode::Phi, "cannot clone phi or terminator here");
+  require(operands.size() == source.operandCount(), "cloned operand count mismatch");
+  return emit(source.type(), source.opcode(), operands, source.predicate(), source.memoryType(), source.isVolatile());
 }
 
 } // namespace nvc::ir
