@@ -326,9 +326,11 @@ void retainedRegistryAndInvalidInput() {
   CHECK(PassManager::retainedNames().size() == 36);
   CHECK(std::set<std::string_view>(PassManager::retainedNames().begin(),
                                   PassManager::retainedNames().end()).size() == 36);
-  CHECK(PassManager::implementedNames().size() >= 3);
+  CHECK(PassManager::implementedNames().size() == 36);
+  CHECK(std::set<std::string_view>(PassManager::implementedNames().begin(), PassManager::implementedNames().end()) ==
+        std::set<std::string_view>(PassManager::retainedNames().begin(), PassManager::retainedNames().end()));
   PassManager manager;
-  rejects([&] { manager.add("instnamer"); });
+  for (auto name : PassManager::retainedNames()) { PassManager registered; registered.add(name); }
   rejects([&] { manager.add("not-a-pass"); });
   manager.add("verify");
   Fixture f;

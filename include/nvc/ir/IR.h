@@ -64,6 +64,8 @@ public:
   Value& operator=(const Value&) = delete;
   const Type& type() const noexcept { return type_; }
   ValueKind kind() const noexcept { return kind_; }
+  const std::string& localName() const noexcept { return local_name_; }
+  bool setLocalName(std::string name);
   const std::vector<Use*>& uses() const noexcept { return uses_; }
   void replaceAllUsesWith(Value& replacement);
 
@@ -77,6 +79,7 @@ private:
   const Type& type_;
   ValueKind kind_;
   std::vector<Use*> uses_;
+  std::string local_name_;
 };
 
 class Use final {
@@ -273,6 +276,7 @@ private:
   friend class Use;
   friend class BasicBlock;
   friend class Instruction;
+  friend class Value;
   void noteMutation(bool cfg) noexcept;
   Function(Module& module, std::string name, const Type& result,
            const std::vector<const Type*>& parameters, bool declaration, Linkage linkage);

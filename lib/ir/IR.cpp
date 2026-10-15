@@ -29,6 +29,22 @@ const Type& Type::elementType(std::size_t index) const {
 
 Value::Value(const Type& type, ValueKind kind) : type_(type), kind_(kind) {}
 Value::~Value() { assert(uses_.empty() && "destroying an IR value with live uses"); }
+bool Value::setLocalName(std::string name) {
+  Function* function = nullptr;
+  if (kind_ == ValueKind::Argument) function = &static_cast<Argument*>(this)->function();
+  if (kind_ == ValueKind::BasicBlock) function = &static_cast<BasicBlock*>(this)->function();
+  if (kind_ == ValueKind::Instruction && !type().isVoid()) function = &static_cast<Instruction*>(this)->block().function();
+  require(function != nullptr, "only arguments, blocks and result instructions have local names");
+  if (name == local_name_) return false;
+  auto unique = [&](const Value& other) {
+    require(&other == this || name.empty() || other.localName() != name, "duplicate function-local name");
+  };
+  for (const auto& argument : function->arguments()) unique(*argument);
+  for (const auto& block : function->blocks()) {
+    unique(*block); for (const auto& instruction : block->instructions()) unique(*instruction);
+  }
+  local_name_ = std::move(name); function->noteMutation(false); return true;
+}
 void Value::addUse(Use& use) { uses_.push_back(&use); }
 void Value::removeUse(Use& use) noexcept {
   auto found = std::find(uses_.begin(), uses_.end(), &use);

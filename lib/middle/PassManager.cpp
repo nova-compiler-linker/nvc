@@ -36,7 +36,7 @@ const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
       "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops", "loop-simplify", "loop-rotate",
-      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline", "tailcallelim", "globalopt", "deadargelim", "constmerge", "internalize", "strip-dead-debug-info"};
+      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline", "tailcallelim", "globalopt", "deadargelim", "constmerge", "internalize", "strip-dead-debug-info", "instnamer"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -62,6 +62,8 @@ PipelineResult PassManager::run(ir::Module& module) const {
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "instnamer") {
+      execution.rewritten_instructions = nameInstructions(module); execution.changed = execution.rewritten_instructions != 0;
     } else if (name == "strip-dead-debug-info") {
       execution.changed_symbols = stripDeadDebugInfo(module); execution.changed = execution.changed_symbols != 0;
     } else if (name == "internalize") {

@@ -3,6 +3,7 @@
 
 #include <map>
 #include <sstream>
+#include <set>
 #include <stdexcept>
 
 namespace nvc::ir {
@@ -73,14 +74,26 @@ const char* predicateText(Predicate predicate) {
 class FunctionPrinter {
 public:
   FunctionPrinter(std::ostream& output, const Function& function) : output_(output) {
+    std::set<std::string> reserved;
+    auto reserve = [&](const Value& value) { if (!value.localName().empty()) reserved.insert(value.localName()); };
+    for (const auto& argument : function.arguments()) reserve(*argument);
+    for (const auto& block : function.blocks()) {
+      reserve(*block); for (const auto& instruction : block->instructions()) reserve(*instruction);
+    }
+    auto assign = [&](const Value& value, std::string fallback) {
+      if (!value.localName().empty()) { names_[&value] = "%" + quote(value.localName()); return; }
+      const auto base = fallback; unsigned suffix = 0;
+      while (reserved.count(fallback)) fallback = base + "." + std::to_string(++suffix);
+      reserved.insert(fallback); names_[&value] = "%" + fallback;
+    };
     for (const auto& argument : function.arguments())
-      names_[argument.get()] = "%arg" + std::to_string(argument->index());
+      assign(*argument, "arg" + std::to_string(argument->index()));
     std::size_t block_index = 0, value_index = 0;
     for (const auto& block : function.blocks()) {
-      names_[block.get()] = "%bb" + std::to_string(block_index++);
+      assign(*block, "bb" + std::to_string(block_index++));
       for (const auto& instruction : block->instructions())
         if (!instruction->type().isVoid())
-          names_[instruction.get()] = "%v" + std::to_string(value_index++);
+          assign(*instruction, "v" + std::to_string(value_index++));
     }
   }
 
@@ -155,6 +168,10 @@ public:
       output_ << "unreachable";
       break;
     }
+    if (instruction.sourceLocation()) {
+      const auto& location = *instruction.sourceLocation();
+      output_ << " ; source " << quote(location.file) << ":" << location.line << ":" << location.column;
+    }
     output_ << "\n";
   }
 
@@ -189,7 +206,9 @@ std::string print(const Module& module) {
     for (std::size_t i = 0; i < function->arguments().size(); ++i) {
       if (i) output << ", ";
       output << typeText(function->argument(i).type());
-      if (!function->isDeclaration()) output << " %arg" << i;
+      if (!function->isDeclaration()) {
+        FunctionPrinter names(output, *function); output << " " << names.reference(function->argument(i));
+      }
     }
     if (function->isDeclaration()) {
       output << ")\n";

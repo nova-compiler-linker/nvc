@@ -20,4 +20,30 @@ std::size_t stripDeadDebugInfo(ir::Module& module) {
   for (const auto& record : module.debugRecords()) if (!live.count(record.id)) dead.push_back(record.id);
   module.eraseDebugRecords(dead); return dead.size();
 }
+std::size_t nameInstructions(ir::Module& module) {
+  std::size_t named = 0;
+  for (const auto& function : module.functions()) {
+    if (function->isDeclaration()) continue;
+    std::set<std::string> used;
+    auto reserve = [&](const ir::Value& value) { if (!value.localName().empty()) used.insert(value.localName()); };
+    for (const auto& argument : function->arguments()) reserve(*argument);
+    for (const auto& block : function->blocks()) {
+      reserve(*block); for (const auto& instruction : block->instructions()) reserve(*instruction);
+    }
+    auto assign = [&](ir::Value& value, const char* prefix, std::size_t& next) {
+      if (!value.localName().empty()) return;
+      std::string name;
+      do { name = std::string(prefix) + std::to_string(next++); } while (used.count(name));
+      used.insert(name); value.setLocalName(std::move(name)); ++named;
+    };
+    std::size_t arg = 0, block_index = 0, instruction_index = 0;
+    for (const auto& argument : function->arguments()) assign(*argument, "arg", arg);
+    for (const auto& block : function->blocks()) {
+      assign(*block, "bb", block_index);
+      for (const auto& instruction : block->instructions())
+        if (!instruction->type().isVoid()) assign(*instruction, "i", instruction_index);
+    }
+  }
+  return named;
+}
 } // namespace nvc::middle

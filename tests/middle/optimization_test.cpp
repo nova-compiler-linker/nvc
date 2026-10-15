@@ -854,6 +854,20 @@ void stripDeadDebugCyclesPreservesSource() {
   CHECK(value.debugReferences().at(0) == variable && execute(fn, {}) == 3);
   CHECK(!run(f.module, "strip-dead-debug-info").changed);
 }
+void instnamerRealNamesAndCollisions() {
+  Fixture f;
+  auto& fn = f.module.addFunction("naming", f.i32, {&f.i32}); auto& block = fn.addBlock(); block.setLocalName("arg0");
+  Builder b(block); auto& first = b.add(fn.argument(0), f.number(1)); first.setLocalName("i0");
+  auto& second = b.mul(first, f.number(2)); b.ret(second);
+  CHECK(print(f.module).find("%arg0.1") != std::string::npos);
+  CHECK(run(f.module, "instnamer").executions[0].rewritten_instructions == 2);
+  CHECK(fn.argument(0).localName() == "arg1" && second.localName() == "i1");
+  CHECK(block.localName() == "arg0" && first.localName() == "i0");
+  CHECK(print(f.module).find("%\"i1\"") != std::string::npos && execute(fn, {7}) == 16);
+  bool failed = false;
+  try { second.setLocalName("arg1"); } catch (const std::invalid_argument&) { failed = true; }
+  CHECK(failed && !run(f.module, "instnamer").changed);
+}
 } // namespace
 
 int main() {
@@ -901,7 +915,8 @@ int main() {
       {"deadargelim signature and argument effects", deadargelimSignatureAndEvaluation},
       {"constmerge preserves address identity visibility and type", constmergeAddressIdentityAndType},
       {"internalize explicit exports and globaldce integration", internalizeRequiresExplicitExports},
-      {"strip-dead-debug-info cycles and diagnostic source", stripDeadDebugCyclesPreservesSource}};
+      {"strip-dead-debug-info cycles and diagnostic source", stripDeadDebugCyclesPreservesSource},
+      {"instnamer real names collision avoidance and stability", instnamerRealNamesAndCollisions}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
