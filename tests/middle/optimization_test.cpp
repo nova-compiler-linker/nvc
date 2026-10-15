@@ -295,6 +295,31 @@ void sroaEscapesVolatileAndInvalidGep() {
     CHECK(!run(f.module, "sroa").changed && print(f.module) == text);
   }
 }
+void postdominatorsExitsAndInfiniteRegions() {
+  for (int mode = 0; mode < 3; ++mode) {
+    Fixture f;
+    auto& fn = f.module.addFunction("postdom", f.i32, {&f.i1});
+    auto& entry = fn.addBlock(); auto& yes = fn.addBlock(); auto& no = fn.addBlock();
+    auto& merge = fn.addBlock();
+    Builder b(entry); auto& branch = b.conditionalBranch(fn.argument(0), yes, no);
+    b.setInsertPoint(yes); b.branch(merge);
+    b.setInsertPoint(no);
+    if (mode == 0) b.branch(merge);
+    else if (mode == 1) b.ret(f.number(2));
+    else b.branch(no);
+    b.setInsertPoint(merge); b.ret(f.number(1));
+    FunctionAnalysisManager analyses(f.module);
+    const auto tree = analyses.postDominatorTree(fn);
+    CHECK(tree->postDominates(merge, yes));
+    CHECK(tree->immediatePostDominator(yes) == &merge);
+    CHECK(tree->postDominates(merge, entry) == (mode == 0));
+    CHECK(tree->canReachExit(no) == (mode != 2));
+    CHECK(tree == analyses.postDominatorTree(fn));
+    branch.setOperand(2, merge);
+    CHECK(!tree->fresh() && tree != analyses.postDominatorTree(fn));
+    CHECK(!run(f.module, "postdomtree").changed);
+  }
+}
 } // namespace
 
 int main() {
@@ -314,7 +339,8 @@ int main() {
       {"dse alias call and volatile barriers", dseBarriers},
       {"dse unread local retains calls", dseUnreadLocalPreservesEvaluation},
       {"sroa nested fields and equivalent addresses", sroaNestedAggregates},
-      {"sroa escapes volatile and GEP bounds", sroaEscapesVolatileAndInvalidGep}};
+      {"sroa escapes volatile and GEP bounds", sroaEscapesVolatileAndInvalidGep},
+      {"postdomtree real virtual and infinite exits", postdominatorsExitsAndInfiniteRegions}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

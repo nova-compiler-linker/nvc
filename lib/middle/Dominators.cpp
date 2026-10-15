@@ -155,7 +155,7 @@ std::shared_ptr<const DominatorTree> FunctionAnalysisManager::dominatorTree(Func
 void FunctionAnalysisManager::invalidate(Function& function, bool preserves_cfg) {
   if (&function.module() != &module_)
     throw std::invalid_argument("analysis manager cannot invalidate another module");
-  if (!preserves_cfg) dominators_.erase(&function);
+  if (!preserves_cfg) { dominators_.erase(&function); postdominators_.erase(&function); }
   aliases_.erase(&function);
   memory_.erase(&function);
 }
@@ -170,6 +170,12 @@ std::shared_ptr<const MemoryDependenceAnalysis> FunctionAnalysisManager::memoryD
   const auto aliases = basicAliasAnalysis(function);
   auto& cached = memory_[&function];
   if (!cached || !cached->fresh()) cached = std::make_shared<MemoryDependenceAnalysis>(function, *aliases);
+  return cached;
+}
+std::shared_ptr<const PostDominatorTree> FunctionAnalysisManager::postDominatorTree(Function& function) {
+  if (&function.module() != &module_) throw std::invalid_argument("analysis manager module mismatch");
+  auto& cached = postdominators_[&function];
+  if (!cached || !cached->fresh()) cached = std::make_shared<PostDominatorTree>(function);
   return cached;
 }
 std::size_t FunctionAnalysisManager::dominatorBuildCount(const Function& function) const {

@@ -2,6 +2,7 @@
 
 #include "nvc/ir/IR.h"
 #include "nvc/middle/MemoryAnalysis.h"
+#include "nvc/middle/PostDominators.h"
 
 #include <map>
 #include <memory>
@@ -43,13 +44,17 @@ public:
   std::shared_ptr<const DominatorTree> dominatorTree(ir::Function& function);
   std::shared_ptr<const BasicAliasAnalysis> basicAliasAnalysis(ir::Function& function);
   std::shared_ptr<const MemoryDependenceAnalysis> memoryDependence(ir::Function& function);
+  std::shared_ptr<const PostDominatorTree> postDominatorTree(ir::Function& function);
   void invalidate(ir::Function& function, bool preserves_cfg);
-  void clear() { dominators_.clear(); aliases_.clear(); memory_.clear(); build_counts_.clear(); }
+  void clear() {
+    dominators_.clear(); postdominators_.clear(); aliases_.clear(); memory_.clear(); build_counts_.clear();
+  }
   std::size_t dominatorBuildCount(const ir::Function& function) const;
 
 private:
   ir::Module& module_;
   std::map<const ir::Function*, std::shared_ptr<const DominatorTree>> dominators_;
+  std::map<const ir::Function*, std::shared_ptr<const PostDominatorTree>> postdominators_;
   std::map<const ir::Function*, std::shared_ptr<const BasicAliasAnalysis>> aliases_;
   std::map<const ir::Function*, std::shared_ptr<const MemoryDependenceAnalysis>> memory_;
   std::map<const ir::Function*, std::size_t> build_counts_;
