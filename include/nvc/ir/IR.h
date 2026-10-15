@@ -178,6 +178,7 @@ public:
   Instruction& insertPhi(const Type& type);
   Instruction& insertAlloca(const Type& type);
   Instruction& cloneBeforeTerminator(const Instruction& source, const std::vector<Value*>& operands);
+  Instruction& cloneBefore(Instruction& position, const Instruction& source, const std::vector<Value*>& operands);
   void erase(Instruction& instruction);
 
 private:

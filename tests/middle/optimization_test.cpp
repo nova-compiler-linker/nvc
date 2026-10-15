@@ -635,6 +635,23 @@ void gvnDominanceAndMemoryBarriers() {
   CHECK(execute(fn, {0, 19}, handler) == expected && execute(fn, {1, 19}, handler) == expected);
   CHECK(!run(f.module, "gvn").changed);
 }
+void reassociateModularTrees() {
+  for (bool multiply : {false, true}) {
+    Fixture f; const auto& type = f.context.intType(8);
+    auto& fn = f.module.addFunction("reassociate", type, {&type, &type}); Builder b(fn.addBlock());
+    auto& three = f.context.integer(type, 3); auto& seven = f.context.integer(type, 7);
+    auto& left = multiply ? b.mul(fn.argument(0), three) : b.add(fn.argument(0), three);
+    auto& right = multiply ? b.mul(seven, fn.argument(1)) : b.add(seven, fn.argument(1));
+    b.ret(multiply ? b.mul(left, right) : b.add(left, right));
+    std::vector<std::uint64_t> before;
+    for (auto a : {0u, 1u, 127u, 255u}) before.push_back(execute(fn, {a, 23}));
+    CHECK(run(f.module, "reassociate").changed);
+    CHECK(count(fn, multiply ? Opcode::Mul : Opcode::Add) == 2);
+    std::size_t i = 0;
+    for (auto a : {0u, 1u, 127u, 255u}) CHECK(execute(fn, {a, 23}) == before[i++]);
+    CHECK(!run(f.module, "reassociate").changed);
+  }
+}
 } // namespace
 
 int main() {
@@ -669,7 +686,8 @@ int main() {
       {"instcombine integer widths and identities", instcombineIntegerIdentities},
       {"simplifycfg dead edges and block merging", simplifyCfgDeadEdgesAndMerging},
       {"sccp executable edges and loop lattice", sccpExecutableEdgesAndLoopLattice},
-      {"gvn dominance store forwarding and call barrier", gvnDominanceAndMemoryBarriers}};
+      {"gvn dominance store forwarding and call barrier", gvnDominanceAndMemoryBarriers},
+      {"reassociate modular add and multiply trees", reassociateModularTrees}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

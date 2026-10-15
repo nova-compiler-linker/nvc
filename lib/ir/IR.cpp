@@ -214,14 +214,20 @@ Instruction& BasicBlock::insertAlloca(const Type& type) {
   return *result;
 }
 Instruction& BasicBlock::cloneBeforeTerminator(const Instruction& source, const std::vector<Value*>& operands) {
-  require(terminated() && !source.isTerminator() && source.opcode() != Opcode::Phi,
-          "clone requires a non-phi operation and a destination terminator");
+  require(terminated(), "clone requires a destination terminator");
+  return cloneBefore(*instructions_.back(), source, operands);
+}
+Instruction& BasicBlock::cloneBefore(Instruction& position, const Instruction& source, const std::vector<Value*>& operands) {
+  require(&position.block() == this && position.opcode() != Opcode::Phi &&
+          !source.isTerminator() && source.opcode() != Opcode::Phi, "invalid clone insertion position");
   sameContext(source.type(), type().context());
   require(operands.size() == source.operandCount(), "cloned operand count mismatch");
   auto instruction = std::unique_ptr<Instruction>(new Instruction(source.type(), source.opcode(),
       *this, operands, source.predicate(), source.memoryType(), source.isVolatile()));
   auto* result = instruction.get();
-  instructions_.insert(instructions_.end() - 1, std::move(instruction));
+  auto found = std::find_if(instructions_.begin(), instructions_.end(), [&](const auto& item) { return item.get() == &position; });
+  require(found != instructions_.end(), "clone position is not in block");
+  instructions_.insert(found, std::move(instruction));
   function_.noteMutation(false);
   return *result;
 }

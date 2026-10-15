@@ -1,5 +1,6 @@
 #include "nvc/middle/ScalarOptimization.h"
 #include "nvc/middle/DeadCode.h"
+#include <algorithm>
 
 namespace nvc::middle {
 using namespace ir;
@@ -90,6 +91,56 @@ std::size_t combineInstructions(Function& function) {
         if (changed) { progress = true; ++rewrites; }
       }
     }
+  }
+  return rewrites + eliminateDeadCode(function);
+}
+std::size_t reassociateExpressions(Function& function) {
+  std::map<const Value*, std::size_t> ranks;
+  for (const auto& argument : function.arguments()) ranks[argument.get()] = ranks.size();
+  std::vector<Instruction*> instructions;
+  for (const auto& block : function.blocks())
+    for (const auto& instruction : block->instructions()) {
+      ranks[instruction.get()] = ranks.size(); instructions.push_back(instruction.get());
+    }
+  std::size_t rewrites = 0;
+  for (auto* root : instructions) {
+    const auto opcode = root->opcode();
+    if ((opcode != Opcode::Add && opcode != Opcode::Mul) || root->uses().empty()) continue;
+    if (root->uses().size() == 1 && root->uses()[0]->user().opcode() == opcode) continue;
+    std::vector<Value*> work{root}, terms;
+    std::uint64_t accumulated = opcode == Opcode::Add ? 0 : 1;
+    bool has_constant = false;
+    while (!work.empty()) {
+      auto* value = work.back(); work.pop_back();
+      if (const auto* number = constant(*value)) {
+        has_constant = true;
+        if (opcode == Opcode::Add) accumulated += number->bits(); else accumulated *= number->bits();
+      } else if (value->kind() == ValueKind::Instruction &&
+                 static_cast<Instruction*>(value)->opcode() == opcode &&
+                 (value == root || value->uses().size() == 1)) {
+        auto& instruction = *static_cast<Instruction*>(value);
+        work.push_back(&instruction.operand(1)); work.push_back(&instruction.operand(0));
+      } else terms.push_back(value);
+    }
+    auto rank = [&](const Value* value) { return ranks.emplace(value, ranks.size()).first->second; };
+    for (auto* term : terms) rank(term);
+    std::stable_sort(terms.begin(), terms.end(), [&](const auto* a, const auto* b) { return rank(a) < rank(b); });
+    auto& number = root->type().context().integer(root->type(), accumulated);
+    if (opcode == Opcode::Mul && has_constant && number.bits() == 0) terms.clear();
+    if (terms.empty() || (has_constant && number.bits() != (opcode == Opcode::Add ? 0u : 1u))) terms.push_back(&number);
+    Value* chain = root;
+    bool matches = true;
+    for (std::size_t i = terms.size(); i > 1; --i) {
+      if (chain->kind() != ValueKind::Instruction) { matches = false; break; }
+      auto& node = static_cast<Instruction&>(*chain);
+      if (node.opcode() != opcode || &node.operand(1) != terms[i - 1]) { matches = false; break; }
+      chain = &node.operand(0);
+    }
+    if (matches && chain == terms[0]) continue;
+    Value* replacement = terms[0];
+    for (std::size_t i = 1; i < terms.size(); ++i)
+      replacement = &root->block().cloneBefore(*root, *root, {replacement, terms[i]});
+    root->replaceAllUsesWith(*replacement); root->block().erase(*root); ++rewrites;
   }
   return rewrites + eliminateDeadCode(function);
 }
