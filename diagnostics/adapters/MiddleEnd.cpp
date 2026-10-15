@@ -15,7 +15,7 @@ const char* code(ir::VerificationCode value) {
   case ir::VerificationCode::InvalidPhi: return id::ir_invalid_phi;
   case ir::VerificationCode::NotDominated: return id::ir_not_dominated;
   case ir::VerificationCode::UseDefMismatch: return id::ir_use_def_mismatch;
-  case ir::VerificationCode::EntryPredecessor: return id::ir_entry_predecessor;
+  case ir::VerificationCode::EntryPredecessor: return id::ir_entry_predecessor_category;
   }
   throw std::invalid_argument("unknown IR verification diagnostic code");
 }
@@ -33,8 +33,12 @@ Diagnostic adaptVerification(const ir::VerificationDiagnostic& d, const Registry
       source_mismatch = true;
     }
   }
-  auto builder = DiagnosticBuilder(registry.get(code(d.code)), std::move(location));
-  builder << d.message;
+  const char* specific = nullptr;
+#define NVC_VERIFIER_MESSAGE(symbol, text) if (d.message == text) specific = #symbol;
+#include "nvc/diagnostics/VerifierMessages.def"
+#undef NVC_VERIFIER_MESSAGE
+  auto builder = DiagnosticBuilder(registry.get(specific ? specific : code(d.code)), std::move(location));
+  if (!specific) builder << d.message;
   if (source_mismatch) builder.note(DiagnosticBuilder(registry.get("source_unavailable")).build());
   if (d.function) builder.context({"function", d.function->name(), {}});
   if (d.block && d.function) {

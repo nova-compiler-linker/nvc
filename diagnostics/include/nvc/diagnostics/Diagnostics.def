@@ -12,4 +12,8 @@ NVC_DIAGNOSTIC(ir_foreign_value, Error, "ir-verifier", "", "%0")
 NVC_DIAGNOSTIC(ir_invalid_phi, Error, "ir-verifier", "", "%0")
 NVC_DIAGNOSTIC(ir_not_dominated, Error, "ir-verifier", "", "%0")
 NVC_DIAGNOSTIC(ir_use_def_mismatch, Error, "ir-verifier", "", "%0")
-NVC_DIAGNOSTIC(ir_entry_predecessor, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_entry_predecessor_category, Error, "ir-verifier", "", "%0")
+
+#define NVC_VERIFIER_MESSAGE(symbol, text) NVC_DIAGNOSTIC(symbol, Error, "ir-verifier", "", text)
+#include "nvc/diagnostics/VerifierMessages.def"
+#undef NVC_VERIFIER_MESSAGE
