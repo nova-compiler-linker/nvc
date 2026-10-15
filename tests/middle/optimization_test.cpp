@@ -3,6 +3,7 @@
 #include "nvc/middle/PassManager.h"
 #include "nvc/middle/Dominators.h"
 #include "nvc/middle/Loops.h"
+#include "nvc/middle/ScalarEvolution.h"
 
 #include <functional>
 #include <iostream>
@@ -415,6 +416,32 @@ void loopRotateZeroTripAndState() {
     CHECK(!run(f.module, "loop-rotate").changed);
   }
 }
+void scalarEvolutionRecurrencesAndBounds() {
+  struct Case { unsigned bits; std::uint64_t start, bound, step; Predicate predicate; std::optional<std::uint64_t> count; };
+  const std::vector<Case> cases{
+      {32, 0, 10, 2, Predicate::ULT, 5}, {32, 5, 2, 1, Predicate::ULT, 0},
+      {8, 255, 2, 1, Predicate::SLT, 3}, {8, 250, 255, 10, Predicate::ULT, std::nullopt},
+      {64, 0, ~std::uint64_t{0}, 1, Predicate::ULE, std::nullopt},
+      {32, 0, 9, 2, Predicate::ULE, 5}};
+  for (const auto& item : cases) {
+    Fixture f; const auto& type = f.context.intType(item.bits);
+    auto constant = [&](std::uint64_t value) -> ConstantInt& { return f.context.integer(type, value); };
+    auto& fn = f.module.addFunction("recurrence", type, {});
+    auto& entry = fn.addBlock(); auto& header = fn.addBlock(); auto& body = fn.addBlock(); auto& exit = fn.addBlock();
+    Builder b(entry); b.branch(header);
+    b.setInsertPoint(header); auto& phi = b.phi(type); phi.addIncoming(constant(item.start), entry);
+    auto& test = b.compare(item.predicate, phi, constant(item.bound)); b.conditionalBranch(test, body, exit);
+    b.setInsertPoint(body); auto& update = b.add(phi, constant(item.step)); b.branch(header); phi.addIncoming(update, body);
+    b.setInsertPoint(exit); b.ret(phi);
+    FunctionAnalysisManager analyses(f.module); const auto scalar = analyses.scalarEvolution(fn);
+    const auto* recurrence = scalar->recurrence(phi);
+    CHECK(recurrence && recurrence->step_bits == item.step && recurrence->start == &constant(item.start));
+    CHECK(scalar->constantTripCount(header) == item.count);
+    CHECK(!run(f.module, "scalar-evolution").changed);
+    update.setOperand(1, constant(3));
+    CHECK(!scalar->fresh() && scalar != analyses.scalarEvolution(fn));
+  }
+}
 } // namespace
 
 int main() {
@@ -439,7 +466,8 @@ int main() {
       {"loops nesting and invalidation", naturalLoopNesting},
       {"loops self edge and irreducible cycle", naturalLoopSelfAndIrreducible},
       {"loop-simplify preheader latch exit phis", loopSimplifyEdgesAndPhis},
-      {"loop-rotate zero trip state and exits", loopRotateZeroTripAndState}};
+      {"loop-rotate zero trip state and exits", loopRotateZeroTripAndState},
+      {"scalar-evolution recurrence and wrapping bounds", scalarEvolutionRecurrencesAndBounds}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
