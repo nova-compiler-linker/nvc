@@ -2,6 +2,7 @@
 #include "nvc/ir/Printer.h"
 #include "nvc/middle/PassManager.h"
 #include "nvc/middle/Dominators.h"
+#include "nvc/middle/Loops.h"
 
 #include <functional>
 #include <iostream>
@@ -320,6 +321,45 @@ void postdominatorsExitsAndInfiniteRegions() {
     CHECK(!run(f.module, "postdomtree").changed);
   }
 }
+void naturalLoopNesting() {
+  Fixture f;
+  auto& fn = f.module.addFunction("nested", f.i32, {&f.i1});
+  auto& entry = fn.addBlock(); auto& outer = fn.addBlock(); auto& inner = fn.addBlock();
+  auto& body = fn.addBlock(); auto& latch = fn.addBlock(); auto& exit = fn.addBlock();
+  Builder b(entry); b.branch(outer);
+  b.setInsertPoint(outer); b.conditionalBranch(fn.argument(0), inner, exit);
+  b.setInsertPoint(inner); b.conditionalBranch(fn.argument(0), body, latch);
+  b.setInsertPoint(body); b.branch(inner);
+  b.setInsertPoint(latch); auto& backedge = b.branch(outer);
+  b.setInsertPoint(exit); b.ret(f.number(0));
+  FunctionAnalysisManager analyses(f.module); const auto loops = analyses.loopInfo(fn);
+  CHECK(loops->loops().size() == 2);
+  const auto* inner_loop = loops->loopFor(body);
+  const auto* outer_loop = loops->loopFor(outer);
+  CHECK(inner_loop && outer_loop && inner_loop->header == &inner && outer_loop->header == &outer);
+  CHECK(inner_loop->depth == 2 && outer_loop->depth == 1);
+  CHECK(outer_loop->preheader == &entry && outer_loop->simplified());
+  CHECK(!loops->loopFor(exit));
+  CHECK(loops == analyses.loopInfo(fn));
+  backedge.setOperand(0, exit);
+  CHECK(!loops->fresh() && loops != analyses.loopInfo(fn));
+  CHECK(!run(f.module, "loops").changed);
+}
+void naturalLoopSelfAndIrreducible() {
+  for (bool irreducible : {false, true}) {
+    Fixture f;
+    auto& fn = f.module.addFunction("cycles", f.i32, {&f.i1});
+    auto& entry = fn.addBlock(); auto& a = fn.addBlock(); auto& c = fn.addBlock(); auto& exit = fn.addBlock();
+    Builder b(entry);
+    if (irreducible) b.conditionalBranch(fn.argument(0), a, c); else b.branch(a);
+    b.setInsertPoint(a); b.conditionalBranch(fn.argument(0), irreducible ? c : a, exit);
+    b.setInsertPoint(c); b.branch(a);
+    b.setInsertPoint(exit); b.ret(f.number(0));
+    FunctionAnalysisManager analyses(f.module); const auto info = analyses.loopInfo(fn);
+    CHECK(info->loops().size() == (irreducible ? 0u : 1u));
+    if (!irreducible) CHECK(info->loops()[0].blocks.size() == 1);
+  }
+}
 } // namespace
 
 int main() {
@@ -340,7 +380,9 @@ int main() {
       {"dse unread local retains calls", dseUnreadLocalPreservesEvaluation},
       {"sroa nested fields and equivalent addresses", sroaNestedAggregates},
       {"sroa escapes volatile and GEP bounds", sroaEscapesVolatileAndInvalidGep},
-      {"postdomtree real virtual and infinite exits", postdominatorsExitsAndInfiniteRegions}};
+      {"postdomtree real virtual and infinite exits", postdominatorsExitsAndInfiniteRegions},
+      {"loops nesting and invalidation", naturalLoopNesting},
+      {"loops self edge and irreducible cycle", naturalLoopSelfAndIrreducible}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

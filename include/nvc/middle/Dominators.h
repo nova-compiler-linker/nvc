@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace nvc::middle {
+class LoopInfo;
 
 // Snapshot of a definition's CFG. Queries reject snapshots after CFG mutation.
 // Unreachable blocks have no immediate dominator/tree children/frontier.
@@ -45,9 +46,11 @@ public:
   std::shared_ptr<const BasicAliasAnalysis> basicAliasAnalysis(ir::Function& function);
   std::shared_ptr<const MemoryDependenceAnalysis> memoryDependence(ir::Function& function);
   std::shared_ptr<const PostDominatorTree> postDominatorTree(ir::Function& function);
+  std::shared_ptr<const LoopInfo> loopInfo(ir::Function& function);
   void invalidate(ir::Function& function, bool preserves_cfg);
   void clear() {
-    dominators_.clear(); postdominators_.clear(); aliases_.clear(); memory_.clear(); build_counts_.clear();
+    dominators_.clear(); postdominators_.clear(); loops_.clear();
+    aliases_.clear(); memory_.clear(); build_counts_.clear();
   }
   std::size_t dominatorBuildCount(const ir::Function& function) const;
 
@@ -55,6 +58,7 @@ private:
   ir::Module& module_;
   std::map<const ir::Function*, std::shared_ptr<const DominatorTree>> dominators_;
   std::map<const ir::Function*, std::shared_ptr<const PostDominatorTree>> postdominators_;
+  std::map<const ir::Function*, std::shared_ptr<const LoopInfo>> loops_;
   std::map<const ir::Function*, std::shared_ptr<const BasicAliasAnalysis>> aliases_;
   std::map<const ir::Function*, std::shared_ptr<const MemoryDependenceAnalysis>> memory_;
   std::map<const ir::Function*, std::size_t> build_counts_;

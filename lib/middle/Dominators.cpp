@@ -1,4 +1,5 @@
 #include "nvc/middle/Dominators.h"
+#include "nvc/middle/Loops.h"
 
 #include <algorithm>
 #include <set>
@@ -155,7 +156,7 @@ std::shared_ptr<const DominatorTree> FunctionAnalysisManager::dominatorTree(Func
 void FunctionAnalysisManager::invalidate(Function& function, bool preserves_cfg) {
   if (&function.module() != &module_)
     throw std::invalid_argument("analysis manager cannot invalidate another module");
-  if (!preserves_cfg) { dominators_.erase(&function); postdominators_.erase(&function); }
+  if (!preserves_cfg) { dominators_.erase(&function); postdominators_.erase(&function); loops_.erase(&function); }
   aliases_.erase(&function);
   memory_.erase(&function);
 }
@@ -176,6 +177,12 @@ std::shared_ptr<const PostDominatorTree> FunctionAnalysisManager::postDominatorT
   if (&function.module() != &module_) throw std::invalid_argument("analysis manager module mismatch");
   auto& cached = postdominators_[&function];
   if (!cached || !cached->fresh()) cached = std::make_shared<PostDominatorTree>(function);
+  return cached;
+}
+std::shared_ptr<const LoopInfo> FunctionAnalysisManager::loopInfo(Function& function) {
+  const auto dominators = dominatorTree(function);
+  auto& cached = loops_[&function];
+  if (!cached || !cached->fresh()) cached = std::make_shared<LoopInfo>(function, *dominators);
   return cached;
 }
 std::size_t FunctionAnalysisManager::dominatorBuildCount(const Function& function) const {

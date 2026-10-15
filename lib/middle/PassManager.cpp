@@ -28,7 +28,7 @@ const std::vector<std::string_view>& PassManager::retainedNames() {
 const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
-      "basic-aa", "memdep", "dse", "sroa", "postdomtree"};
+      "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -51,6 +51,9 @@ PipelineResult PassManager::run(ir::Module& module) const {
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "loops") {
+      for (const auto& function : module.functions())
+        if (!function->isDeclaration()) analyses.loopInfo(*function);
     } else if (name == "postdomtree") {
       for (const auto& function : module.functions())
         if (!function->isDeclaration()) analyses.postDominatorTree(*function);
