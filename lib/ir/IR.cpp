@@ -637,6 +637,7 @@ Instruction& Builder::indirectCall(Value& callee, const Type& result,
 }
 
 Instruction& Builder::compare(Predicate predicate, Value& left, Value& right) {
+  require(predicate >= Predicate::EQ && predicate <= Predicate::UGE, "invalid integer comparison predicate");
   require(&left.type() == &right.type(), "comparison requires matching types");
   require(left.type().isInteger() ||
               (left.type().kind() == TypeKind::Pointer &&

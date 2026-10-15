@@ -134,7 +134,7 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
           const auto& type = instruction.operand(0).type();
           const bool pointer_eq = type.kind() == TypeKind::Pointer &&
               (instruction.predicate() == Predicate::EQ || instruction.predicate() == Predicate::NE);
-          if (&type != &instruction.operand(1).type() || (!type.isInteger() && !pointer_eq) ||
+          if (instruction.predicate() < Predicate::EQ || instruction.predicate() > Predicate::UGE || &type != &instruction.operand(1).type() || (!type.isInteger() && !pointer_eq) ||
               !instruction.type().isInteger() || instruction.type().bits() != 1)
             error(Code::TypeMismatch, "invalid comparison types");
         }

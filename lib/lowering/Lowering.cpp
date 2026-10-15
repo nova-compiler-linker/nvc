@@ -151,6 +151,7 @@ private:
   void lowerFunction(ast::DeclId id);
   std::string symbol(ast::DeclId id);
   std::string typeEncoding(ast::TypeId id);
+  std::string semanticName(ast::TypeId id);
   std::string signature(const Function& function);
   struct Constant { ast::TypeId type; std::variant<std::int64_t, double, std::string, std::vector<Constant>> value; };
   std::set<std::uint32_t> constant_active_;
@@ -540,7 +541,7 @@ void Lowerer::lowerFunction(ast::DeclId id) {
   rootsEnter();
   evaluated_.clear(); slots_.clear(); loops_.clear(); scope_handles_.clear(); scope_stack_.clear();
   const auto& f = function(id);
-  if (f.self_parameter) { auto& self = slot(context().pointerType()); builder().store(function_->argument(0), self); slots_[f.self_parameter->value] = &self; }
+  if (f.self_parameter) { auto& self = slot(context().pointerType()); builder().store(function_->argument(0), self); slots_[f.self_parameter->value] = &self; rootValue(function_->argument(0)); }
   for (std::size_t i = 0; i < f.parameters.size(); ++i) {
     const auto pid = f.parameters[i]; const auto& v = variable(pid);
     if (v.binding != ast::BindingMode::Value) slots_[pid.value] = &function_->argument(i + (f.self_parameter ? 1 : 0));
@@ -583,7 +584,7 @@ void Lowerer::lowerFunction(ast::DeclId id) {
 }
 LoweredModule Lowerer::run() {
   validate();
-  for (const auto& t : unit_.types) if (!std::holds_alternative<ast::BuiltinType>(t)) managed_needed_ = true;
+  for (const auto& t : unit_.types) if (!std::holds_alternative<ast::BuiltinType>(t) || std::get<ast::BuiltinType>(t).kind == ast::BuiltinKind::String) managed_needed_ = true;
   for (const auto& d : unit_.declarations) if (const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); f && f->execution != ast::ExecutionKind::Sync) managed_needed_ = true;
   for(std::uint32_t i=1;i<=unit_.declarations.size();++i)if(std::holds_alternative<ast::ClassDecl>(unit_.declarations[i-1].payload)) (void)classLayout({i});
   declareFunctions();
@@ -619,9 +620,9 @@ LoweredModule Lowerer::run() {
   for (auto id : definitions) lowerFunction(id);
   for (const auto& item : classes_) {
     ClassMetadata metadata{item.first, declaration({item.first}).name, item.second.size, item.second.alignment, {}, {}};
-    for (const auto& field : item.second.fields) metadata.fields.push_back({field.first,field.second});
+    for (const auto& field : item.second.fields) metadata.fields.push_back({field.first,field.second,declaration({field.first}).name,semanticName(variable({field.first}).type)});
     for (std::size_t i=0;i<item.second.methods.size();++i) {
-      auto id=item.second.methods[i]; metadata.methods.push_back({id,i,functions_.at(id)->name()});
+      auto id=item.second.methods[i]; metadata.methods.push_back({id,i,functions_.at(id)->name(),declaration({id}).name,signature(*functions_.at(id))});
     }
     output_.classes.push_back(std::move(metadata));
   }

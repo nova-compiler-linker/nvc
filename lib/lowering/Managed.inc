@@ -255,3 +255,18 @@ void Lowerer::entrypoint() {
   auto& exit=builder().binary(Opcode::And,*status,integer(32,255));builder().ret(exit);
   output_.exports.push_back({main->value,"main","i32()"});function_=nullptr;block_=nullptr;
 }
+std::string Lowerer::semanticName(ast::TypeId id) {
+  const auto& t=semanticType(id);
+  if(auto* b=std::get_if<ast::BuiltinType>(&t)) {
+    static const char* names[]={"void","bool","char","int","float","string"}; return names[static_cast<unsigned>(b->kind)];
+  }
+  if(auto* c=std::get_if<ast::ClassType>(&t)) {
+    const auto& d=declaration(c->declaration); const auto& m=lookup(unit_.modules,d.module,"class module");return m.package_name+"::"+m.module_name+"::"+d.name;
+  }
+  if(auto* a=std::get_if<ast::FixedArrayType>(&t)) {
+    std::string name="array["+semanticName(a->element)+"|";
+    for(std::size_t i=0;i<a->dimensions.size();++i){if(i)name+=',';name+=std::to_string(a->dimensions[i]);}return name+']';
+  }
+  if(auto* a=std::get_if<ast::ArrayParameterType>(&t))return a->element?"array["+semanticName(*a->element)+"]":"array";
+  return std::holds_alternative<ast::TaskType>(t)?"task":"stream";
+}

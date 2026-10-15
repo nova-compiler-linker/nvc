@@ -26,7 +26,7 @@ struct LoweringOptions {
   RuntimeABI runtime;
   // Explicit choice for the contract P03: mathematical range induction uses i64,
   // never exposing out-of-i32 terminal values or inventing an extra trap.
-  bool wide_range_induction = false;
+  bool wide_range_induction = true;
   bool emit_entrypoint = false; // exactly one primary Nova main(), else library
   // Explicit native/exported symbol overrides keyed by one-based DeclId.
   // ImportedNative declarations require this map; no guessed native ABI name.
@@ -39,8 +39,8 @@ struct Export {
   std::uint32_t declaration;
   std::string symbol, signature;
 };
-struct FieldLayout { std::uint32_t declaration; std::size_t offset; };
-struct MethodLayout { std::uint32_t declaration; std::size_t slot; std::string symbol; };
+struct FieldLayout { std::uint32_t declaration; std::size_t offset; std::string name, type; };
+struct MethodLayout { std::uint32_t declaration; std::size_t slot; std::string symbol, name, signature; };
 struct ClassMetadata {
   std::uint32_t declaration;
   std::string name;

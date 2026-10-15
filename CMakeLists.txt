@@ -46,13 +46,25 @@ target_link_libraries(nvc-pass-demo PRIVATE nvc_middle)
 
 include(CTest)
 add_subdirectory(diagnostics)
-add_library(nvc_lowering STATIC lib/lowering/Lowering.cpp)
-target_link_libraries(nvc_lowering PUBLIC nvc_ir nvc::diagnostics)
+add_library(nvc_lowering STATIC lib/lowering/Lowering.cpp lib/lowering/Backend.cpp lib/lowering/Pipeline.cpp)
+target_link_libraries(nvc_lowering PUBLIC nvc_middle nvc::diagnostics)
 target_compile_features(nvc_lowering PUBLIC cxx_std_17)
 if(NOT MSVC)
   target_compile_options(nvc_lowering PRIVATE -Wall -Wextra -Wpedantic)
 endif()
+add_executable(nvc-lower-demo tools/lower_demo.cpp)
+target_link_libraries(nvc-lower-demo PRIVATE nvc_lowering)
+
+set(NVC_BACKEND_SOURCE_DIR "" CACHE PATH "Optional unchanged checkout of the LLVM-18 backend directory")
+if(NVC_BACKEND_SOURCE_DIR)
+  if(NOT EXISTS "${NVC_BACKEND_SOURCE_DIR}/include/nova/backend/CodeGen.h")
+    message(FATAL_ERROR "NVC_BACKEND_SOURCE_DIR must point to the backend directory")
+  endif()
+  add_subdirectory("${NVC_BACKEND_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/backend")
+endif()
+
 if(BUILD_TESTING)
+  add_test(NAME middle.lower-demo COMMAND nvc-lower-demo)
   add_executable(nvc-lowering-tests tests/lowering/lowering_test.cpp)
   target_link_libraries(nvc-lowering-tests PRIVATE nvc_lowering nvc_middle)
   add_test(NAME middle.lowering COMMAND nvc-lowering-tests)
@@ -71,7 +83,7 @@ if(BUILD_TESTING)
   add_custom_target(check
     COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure
     DEPENDS nvc-ir-tests nvc-pass-tests nvc-optimization-tests nvc-pass-demo
-            nvc-diagnostics-tests nvc-diagnostics-middle-tests nvc-lowering-tests
+            nvc-diagnostics-tests nvc-diagnostics-middle-tests nvc-lowering-tests nvc-lower-demo
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     USES_TERMINAL)
 endif()
