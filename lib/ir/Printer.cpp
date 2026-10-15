@@ -185,7 +185,16 @@ std::string print(const Module& module) {
       output << ")\n";
       continue;
     }
-    output << ") {\n";
+    output << ")";
+    const auto attributes = function->attributes();
+    switch (attributes.memory) {
+    case MemoryEffects::None: output << " memory(none)"; break;
+    case MemoryEffects::ReadOnly: output << " memory(read)"; break;
+    case MemoryEffects::WriteOnly: output << " memory(write)"; break;
+    case MemoryEffects::Unknown: break;
+    }
+    if (attributes.no_recurse) output << " norecurse";
+    output << " {\n";
     FunctionPrinter printer(output, *function);
     for (const auto& block : function->blocks()) {
       output << printer.reference(*block).substr(1) << ":\n";

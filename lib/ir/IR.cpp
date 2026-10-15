@@ -258,7 +258,17 @@ BasicBlock& Function::addBlock() {
 }
 void Function::noteMutation(bool cfg) noexcept {
   ++revision_;
+  ++module_.revision_;
   if (cfg) ++cfg_revision_;
+}
+FunctionAttributes Function::attributes() const noexcept {
+  return attributes_revision_ == module_.revision() ? attributes_ : FunctionAttributes{};
+}
+bool Function::setInferredAttributes(FunctionAttributes attributes) noexcept {
+  const auto old = this->attributes();
+  const bool changed = old.memory != attributes.memory || old.no_recurse != attributes.no_recurse;
+  attributes_ = attributes; attributes_revision_ = module_.revision();
+  return changed;
 }
 void Function::eraseInstructions(const std::vector<Instruction*>& instructions) {
   const std::set<Instruction*> removed(instructions.begin(), instructions.end());
@@ -317,6 +327,7 @@ Function& Module::addFunction(std::string name, const Type& result,
   }
   functions_.push_back(std::unique_ptr<Function>(
       new Function(*this, std::move(name), result, parameters, declaration, linkage)));
+  ++revision_;
   return *functions_.back();
 }
 void Module::eraseFunctions(const std::vector<Function*>& functions) {
@@ -334,6 +345,7 @@ void Module::eraseFunctions(const std::vector<Function*>& functions) {
   functions_.erase(std::remove_if(functions_.begin(), functions_.end(),
                                 [&](const auto& item) { return removed.count(item.get()) != 0; }),
                    functions_.end());
+  if (!functions.empty()) ++revision_;
 }
 
 Instruction& Builder::emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,

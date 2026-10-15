@@ -671,6 +671,28 @@ void callGraphRecursionAndEscapes() {
   CHECK(!run(f.module, "basiccg").changed);
   ret.setOperand(0, f.number(1)); CHECK(!graph->fresh() && graph != analyses.callGraph());
 }
+void functionAttributesEffectsAndInvalidation() {
+  Fixture f;
+  auto& pure = f.module.addFunction("pure", f.i32, {});
+  auto& caller = f.module.addFunction("caller", f.i32, {});
+  auto& reader = f.module.addFunction("reader", f.i32, {&f.context.pointerType()});
+  auto& writer = f.module.addFunction("writer", f.context.voidType(), {&f.context.pointerType()});
+  auto& recursive = f.module.addFunction("recursive", f.i32, {}, false, Linkage::Internal);
+  Builder b(pure.addBlock()); b.ret(f.number(42));
+  b.setInsertPoint(caller.addBlock()); b.ret(b.call(pure, {}));
+  b.setInsertPoint(reader.addBlock()); b.ret(b.load(f.i32, reader.argument(0)));
+  b.setInsertPoint(writer.addBlock()); auto& store = b.store(f.number(7), writer.argument(0)); b.retVoid();
+  b.setInsertPoint(recursive.addBlock()); b.ret(b.call(recursive, {}));
+  CHECK(run(f.module, "function-attrs").changed);
+  CHECK(pure.attributes().memory == MemoryEffects::None && caller.attributes().no_recurse);
+  CHECK(reader.attributes().memory == MemoryEffects::ReadOnly);
+  CHECK(writer.attributes().memory == MemoryEffects::WriteOnly && !recursive.attributes().no_recurse);
+  CHECK(print(f.module).find("memory(none) norecurse") != std::string::npos);
+  CHECK(!run(f.module, "function-attrs").changed);
+  store.setOperand(0, f.number(9));
+  CHECK(caller.attributes().memory == MemoryEffects::Unknown && !caller.attributes().no_recurse);
+  CHECK(run(f.module, "function-attrs").changed);
+}
 } // namespace
 
 int main() {
@@ -707,7 +729,8 @@ int main() {
       {"sccp executable edges and loop lattice", sccpExecutableEdgesAndLoopLattice},
       {"gvn dominance store forwarding and call barrier", gvnDominanceAndMemoryBarriers},
       {"reassociate modular add and multiply trees", reassociateModularTrees},
-      {"basiccg recursion address exposure and invalidation", callGraphRecursionAndEscapes}};
+      {"basiccg recursion address exposure and invalidation", callGraphRecursionAndEscapes},
+      {"function-attrs effects and module invalidation", functionAttributesEffectsAndInvalidation}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

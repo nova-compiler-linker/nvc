@@ -191,6 +191,11 @@ private:
 };
 
 enum class Linkage { External, Internal };
+enum class MemoryEffects { Unknown, None, ReadOnly, WriteOnly };
+struct FunctionAttributes {
+  MemoryEffects memory = MemoryEffects::Unknown;
+  bool no_recurse = false;
+};
 
 class Function final : public Value {
 public:
@@ -199,6 +204,8 @@ public:
   const Type& returnType() const noexcept { return return_type_; }
   bool isDeclaration() const noexcept { return declaration_; }
   Linkage linkage() const noexcept { return linkage_; }
+  FunctionAttributes attributes() const noexcept;
+  bool setInferredAttributes(FunctionAttributes attributes) noexcept;
   std::uint64_t revision() const noexcept { return revision_; }
   std::uint64_t cfgRevision() const noexcept { return cfg_revision_; }
   const std::vector<std::unique_ptr<Argument>>& arguments() const noexcept {
@@ -224,6 +231,8 @@ private:
   const Type& return_type_;
   bool declaration_;
   Linkage linkage_;
+  FunctionAttributes attributes_;
+  std::uint64_t attributes_revision_ = static_cast<std::uint64_t>(-1);
   std::uint64_t revision_ = 0;
   std::uint64_t cfg_revision_ = 0;
   std::vector<std::unique_ptr<Argument>> arguments_;
@@ -245,6 +254,7 @@ public:
   Context& context() const noexcept { return context_; }
   const std::string& name() const noexcept { return name_; }
   const TargetDescription& target() const noexcept { return target_; }
+  std::uint64_t revision() const noexcept { return revision_; }
   const std::vector<std::unique_ptr<Function>>& functions() const noexcept { return functions_; }
   Function& addFunction(std::string name, const Type& result,
                         const std::vector<const Type*>& parameters,
@@ -253,10 +263,12 @@ public:
   void eraseFunctions(const std::vector<Function*>& functions);
 
 private:
+  friend class Function;
   Context& context_;
   std::string name_;
   TargetDescription target_;
   std::vector<std::unique_ptr<Function>> functions_;
+  std::uint64_t revision_ = 0;
 };
 
 class Builder final {
