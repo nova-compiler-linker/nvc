@@ -208,6 +208,49 @@ void memoryDependenceFacts() {
   CHECK(!memory->fresh() && memory != analyses.memoryDependence(fn));
   CHECK(!run(f.module, "memdep").changed);
 }
+void dseOverwritesAndReads() {
+  Fixture f;
+  auto& fn = f.module.addFunction("overwrites", f.i32, {&f.i32});
+  Builder b(fn.addBlock()); auto& slot = b.allocate(f.i32); auto& other = b.allocate(f.i32);
+  b.store(f.number(1), slot); b.store(f.number(2), other);
+  b.store(fn.argument(0), slot); auto& read = b.load(f.i32, slot);
+  b.store(f.number(3), slot); b.store(f.number(4), slot);
+  auto& final_read = b.load(f.i32, slot); auto& result = b.add(read, final_read); b.ret(result);
+  std::vector<std::uint64_t> before;
+  for (auto input : {0u, 29u, 0xffffffffu}) before.push_back(execute(fn, {input}));
+  const auto cfg = fn.cfgRevision();
+  CHECK(run(f.module, "dse").executions[0].removed_instructions == 3);
+  CHECK(count(fn, Opcode::Store) == 2 && fn.cfgRevision() == cfg);
+  std::size_t i = 0;
+  for (auto input : {0u, 29u, 0xffffffffu}) CHECK(execute(fn, {input}) == before[i++]);
+  CHECK(!run(f.module, "dse").changed);
+}
+void dseBarriers() {
+  for (int mode = 0; mode < 4; ++mode) {
+    Fixture f;
+    auto& external = f.module.addFunction("unknown", f.context.voidType(), {}, true);
+    auto& fn = f.module.addFunction("barrier", f.i32,
+                                   {&f.context.pointerType(), &f.context.pointerType()});
+    Builder b(fn.addBlock());
+    b.store(f.number(1), fn.argument(0), mode == 3);
+    if (mode == 0) b.load(f.i32, fn.argument(1));
+    if (mode == 1) b.call(external, {});
+    if (mode == 2) b.load(f.i32, fn.argument(0), true);
+    b.store(f.number(2), fn.argument(0)); b.ret(f.number(0));
+    const auto before = print(f.module);
+    CHECK(!run(f.module, "dse").changed);
+    CHECK(print(f.module) == before);
+  }
+}
+void dseUnreadLocalPreservesEvaluation() {
+  Fixture f;
+  auto& external = f.module.addFunction("effect", f.i32, {}, true);
+  auto& fn = f.module.addFunction("dead_slot", f.i32, {});
+  Builder b(fn.addBlock()); auto& slot = b.allocate(f.i32);
+  b.store(b.call(external, {}), slot); b.ret(f.number(0));
+  CHECK(run(f.module, "dse").executions[0].removed_instructions == 1);
+  CHECK(count(fn, Opcode::Call) == 1);
+}
 } // namespace
 
 int main() {
@@ -222,7 +265,10 @@ int main() {
       {"unused external prototypes", stripUnusedPrototypes},
       {"basic-aa facts and invalidation", aliasFactsAndInvalidation},
       {"basic-aa escaped address", aliasEscapeIsConservative},
-      {"memdep definitions and barriers", memoryDependenceFacts}};
+      {"memdep definitions and barriers", memoryDependenceFacts},
+      {"dse overwritten stores and observing reads", dseOverwritesAndReads},
+      {"dse alias call and volatile barriers", dseBarriers},
+      {"dse unread local retains calls", dseUnreadLocalPreservesEvaluation}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
