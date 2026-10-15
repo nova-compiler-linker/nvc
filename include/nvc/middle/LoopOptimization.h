@@ -12,5 +12,6 @@ std::size_t simplifyLoops(ir::Function& function, FunctionAnalysisManager& analy
 std::size_t rotateLoops(ir::Function& function, FunctionAnalysisManager& analyses);
 std::size_t hoistLoopInvariants(ir::Function& function, FunctionAnalysisManager& analyses);
 std::size_t simplifyInductionVariables(ir::Function& function, FunctionAnalysisManager& analyses);
+std::size_t unrollSmallLoops(ir::Function& function, FunctionAnalysisManager& analyses);
 
 } // namespace nvc::middle

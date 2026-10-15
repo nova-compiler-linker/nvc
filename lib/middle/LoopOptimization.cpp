@@ -260,4 +260,98 @@ std::size_t simplifyInductionVariables(Function& function, FunctionAnalysisManag
   return duplicates.size() + dead_updates;
 }
 
+std::size_t unrollSmallLoops(Function& function, FunctionAnalysisManager& analyses) {
+  if (function.isDeclaration()) return 0;
+  std::size_t unrolled = 0;
+  while (true) {
+    const auto loops = analyses.loopInfo(function);
+    const auto scalar = analyses.scalarEvolution(function);
+    bool changed = false;
+    for (const auto& loop : loops->loops()) {
+      const auto count = scalar->constantTripCount(*loop.header);
+      if (!loop.simplified() || loop.blocks.size() != 2 || loop.exit_blocks.size() != 1 || !count || *count > 16) continue;
+      auto& header = *const_cast<BasicBlock*>(loop.header);
+      auto& body = *const_cast<BasicBlock*>(loop.latches[0]);
+      auto& exit = *const_cast<BasicBlock*>(loop.exit_blocks[0]);
+      auto& preheader = *const_cast<BasicBlock*>(loop.preheader);
+      auto& branch = *header.instructions().back();
+      if (branch.opcode() != Opcode::CondBr || &branch.operand(1) != &body || &branch.operand(2) != &exit ||
+          body.instructions()[0]->opcode() == Opcode::Phi || body.instructions().size() * *count > 256) continue;
+      std::vector<Instruction*> phis;
+      for (const auto& instruction : header.instructions()) {
+        if (instruction->opcode() != Opcode::Phi) break;
+        phis.push_back(instruction.get());
+      }
+      if (header.instructions().size() != phis.size() + 2) continue;
+      auto& compare = *header.instructions()[phis.size()];
+      if (compare.opcode() != Opcode::ICmp || &branch.operand(0) != &compare) continue;
+      std::map<Value*, Value*> values;
+      std::vector<std::pair<Instruction*, Value*>> updates;
+      bool supported = true;
+      for (auto* phi : phis) {
+        Value* initial = nullptr; Value* update = nullptr;
+        if (phi->operandCount() != 4) supported = false;
+        for (std::size_t i = 0; i < phi->operandCount(); i += 2) {
+          if (&phi->operand(i + 1) == &preheader) initial = &phi->operand(i);
+          if (&phi->operand(i + 1) == &body) update = &phi->operand(i);
+        }
+        if (!initial || !update) supported = false;
+        values[phi] = initial; updates.push_back({phi, update});
+      }
+      if (*count == 0) {
+        for (const auto& instruction : body.instructions())
+          for (const auto* use : instruction->uses())
+            if (&use->user().block() != &header && &use->user().block() != &body) supported = false;
+      }
+      if (!supported) continue;
+      std::vector<BasicBlock*> copies;
+      for (std::uint64_t i = 0; i < std::max(std::uint64_t{1}, *count); ++i) copies.push_back(&function.addBlock());
+      auto mapped = [&](Value& value) -> Value& {
+        const auto found = values.find(&value); return found == values.end() ? value : *found->second;
+      };
+      auto& context = function.type().context();
+      for (std::uint64_t iteration = 0; iteration < *count; ++iteration) {
+        Builder builder(*copies[static_cast<std::size_t>(iteration)]);
+        values[&compare] = &context.integer(context.intType(1), 1);
+        for (const auto& instruction : body.instructions()) {
+          if (instruction->isTerminator()) continue;
+          std::vector<Value*> operands;
+          for (std::size_t i = 0; i < instruction->operandCount(); ++i) operands.push_back(&mapped(instruction->operand(i)));
+          values[instruction.get()] = &builder.clone(*instruction, operands);
+        }
+        // Phi updates are simultaneous; capture all next values before overwriting any.
+        std::vector<Value*> next;
+        for (const auto& update : updates) next.push_back(&mapped(*update.second));
+        for (std::size_t i = 0; i < updates.size(); ++i) values[updates[i].first] = next[i];
+      }
+      values[&compare] = &context.integer(context.intType(1), 0);
+      for (std::size_t i = 0; i < copies.size(); ++i)
+        Builder(*copies[i]).branch(i + 1 == copies.size() ? exit : *copies[i + 1]);
+      auto& incoming_branch = *preheader.instructions().back();
+      incoming_branch.setOperand(0, *copies.front());
+      for (const auto& block : function.blocks()) {
+        if (block.get() == &header || block.get() == &body) continue;
+        for (const auto& instruction : block->instructions()) {
+          if (block.get() == &exit && instruction->opcode() == Opcode::Phi) {
+            std::vector<std::pair<Value*, BasicBlock*>> incoming;
+            for (std::size_t i = 0; i < instruction->operandCount(); i += 2) {
+              auto* predecessor = &static_cast<BasicBlock&>(instruction->operand(i + 1));
+              incoming.push_back({&mapped(instruction->operand(i)), predecessor == &header ? copies.back() : predecessor});
+            }
+            instruction->setIncoming(incoming);
+          } else {
+            for (std::size_t i = 0; i < instruction->operandCount(); ++i) {
+              auto& replacement = mapped(instruction->operand(i));
+              if (&replacement != &instruction->operand(i)) instruction->setOperand(i, replacement);
+            }
+          }
+        }
+      }
+      function.eraseBlocks({&header, &body});
+      ++unrolled; analyses.invalidate(function, false); changed = true; break;
+    }
+    if (!changed) return unrolled;
+  }
+}
+
 } // namespace nvc::middle

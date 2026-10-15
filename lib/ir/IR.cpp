@@ -266,6 +266,24 @@ void Function::eraseInstructions(const std::vector<Instruction*>& instructions) 
   for (auto* instruction : instructions) instruction->dropReferences();
   for (auto* instruction : instructions) instruction->block().erase(*instruction);
 }
+void Function::eraseBlocks(const std::vector<BasicBlock*>& blocks) {
+  const std::set<BasicBlock*> removed(blocks.begin(), blocks.end());
+  require(removed.size() == blocks.size(), "duplicate block in erase set");
+  require(blocks_.empty() || !removed.count(blocks_.front().get()), "cannot erase function entry");
+  for (const auto* block : blocks) {
+    require(block && &block->function() == this, "block erase set belongs to another function");
+    for (const auto* use : block->uses())
+      require(removed.count(&use->user().block()) != 0, "block erase set has external CFG/phi users");
+    for (const auto& instruction : block->instructions())
+      for (const auto* use : instruction->uses())
+        require(removed.count(&use->user().block()) != 0, "block erase set has external value users");
+  }
+  for (const auto* block : blocks)
+    for (const auto& instruction : block->instructions()) instruction->dropReferences();
+  blocks_.erase(std::remove_if(blocks_.begin(), blocks_.end(),
+                              [&](const auto& item) { return removed.count(item.get()) != 0; }), blocks_.end());
+  if (!blocks.empty()) noteMutation(true);
+}
 
 Module::Module(Context& context, std::string name, TargetDescription target)
     : context_(context), name_(std::move(name)), target_(std::move(target)) {}

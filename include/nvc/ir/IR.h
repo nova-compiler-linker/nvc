@@ -209,6 +209,7 @@ public:
   // Erase a closed instruction set, including mutually recursive dead phis.
   // All users of a removed value must also belong to this set.
   void eraseInstructions(const std::vector<Instruction*>& instructions);
+  void eraseBlocks(const std::vector<BasicBlock*>& blocks);
 
 private:
   friend class Module;
