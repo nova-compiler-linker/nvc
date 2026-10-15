@@ -37,7 +37,7 @@ public:
   FileId addBuffer(std::string path, std::string text);
   std::optional<FileId> findFile(std::string_view path) const;
   Position resolve(SourceLocation location) const;
-  LocatedRange resolve(SourceRange range) const;
+  LocatedRange resolveRange(SourceRange range) const;
   SourceLocation location(FileId file, std::size_t line, std::size_t column) const;
   // For external APIs that know coordinates but have no registered source.
   Position external(std::string file, std::size_t line, std::size_t column) const;

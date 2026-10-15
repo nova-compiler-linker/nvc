@@ -246,7 +246,7 @@ Position SourceManager::resolve(SourceLocation loc) const {
   return {file.path, index+1, std::min(loc.offset, end)-start+1,
           file.text.substr(start, end-start), true};
 }
-LocatedRange SourceManager::resolve(SourceRange range) const {
+LocatedRange SourceManager::resolveRange(SourceRange range) const {
   if (!range.begin.file || range.begin.file != range.end.file || range.begin.offset > range.end.offset)
     throw std::invalid_argument("source range must be ordered within one file");
   return {resolve(range.begin), resolve(range.end)};

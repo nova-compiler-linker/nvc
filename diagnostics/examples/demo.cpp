@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
       builder << "string" << "int";
       builder.range({at(19), at(27)})
              .note(DiagnosticBuilder(registry.get("demo.previous"), at(5)).build())
-             .fix({{at(12), at(15)}, "string"})
+             .fix({{at(13), at(16)}, "string"})
              .context({"function", "主函数", {}});
       return Failure(builder.build());
     });
