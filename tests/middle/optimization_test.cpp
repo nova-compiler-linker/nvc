@@ -566,6 +566,29 @@ void instcombineIntegerIdentities() {
     CHECK(!run(f.module, "instcombine").changed);
   }
 }
+void simplifyCfgDeadEdgesAndMerging() {
+  for (bool duplicate : {false, true}) {
+    Fixture f;
+    auto& effect = f.module.addFunction("effect", f.i32, {}, true);
+    auto& fn = f.module.addFunction("cfg", f.i32, {&f.i1, &f.i32});
+    auto& entry = fn.addBlock(); auto& yes = fn.addBlock(); auto& no = fn.addBlock(); auto& merge = fn.addBlock();
+    Builder b(entry);
+    b.conditionalBranch(duplicate ? fn.argument(0) : f.context.integer(f.i1, 1), yes, duplicate ? yes : no);
+    b.setInsertPoint(yes);
+    Value* incoming = &fn.argument(1);
+    if (duplicate) {
+      auto& phi = b.phi(f.i32); phi.addIncoming(fn.argument(1), entry); phi.addIncoming(fn.argument(1), entry); incoming = &phi;
+    }
+    auto& sum = b.add(*incoming, f.number(3)); b.branch(merge);
+    b.setInsertPoint(no); auto& call = b.call(effect, {}); b.branch(merge);
+    b.setInsertPoint(merge); auto& phi = b.phi(f.i32); phi.addIncoming(sum, yes); phi.addIncoming(call, no); b.ret(phi);
+    const auto before = execute(fn, {0, 7});
+    CHECK(run(f.module, "simplifycfg").changed);
+    CHECK(fn.blocks().size() == 1 && count(fn, Opcode::Call) == 0 && count(fn, Opcode::Phi) == 0);
+    CHECK(execute(fn, {0, 7}) == before && execute(fn, {1, 7}) == before);
+    CHECK(!run(f.module, "simplifycfg").changed);
+  }
+}
 } // namespace
 
 int main() {
@@ -597,7 +620,8 @@ int main() {
       {"licm memory and call barriers", licmRetainsMemoryAndCalls},
       {"indvars equivalent and distinct recurrences", indvarsEquivalentAndDifferentRecurrences},
       {"loop-unroll bounded counts calls and parallel phis", unrollConstantsAndObservableCalls},
-      {"instcombine integer widths and identities", instcombineIntegerIdentities}};
+      {"instcombine integer widths and identities", instcombineIntegerIdentities},
+      {"simplifycfg dead edges and block merging", simplifyCfgDeadEdgesAndMerging}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
