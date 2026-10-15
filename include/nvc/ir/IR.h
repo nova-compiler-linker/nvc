@@ -17,7 +17,7 @@ class BasicBlock;
 class Instruction;
 class Use;
 
-enum class TypeKind { Void, Integer, Double, Pointer, Label };
+enum class TypeKind { Void, Integer, Double, Pointer, Label, Array, Structure };
 
 class Type final {
 public:
@@ -27,6 +27,10 @@ public:
   bool isInteger() const noexcept { return kind_ == TypeKind::Integer; }
   bool isVoid() const noexcept { return kind_ == TypeKind::Void; }
   bool isFirstClass() const noexcept;
+  bool isAggregate() const noexcept { return kind_ == TypeKind::Array || kind_ == TypeKind::Structure; }
+  bool isStorable() const noexcept { return isFirstClass() || isAggregate(); }
+  std::size_t elementCount() const noexcept { return count_; }
+  const Type& elementType(std::size_t index) const;
 
 private:
   friend class Context;
@@ -34,6 +38,8 @@ private:
   Context& context_;
   TypeKind kind_;
   unsigned bits_;
+  std::size_t count_ = 0;
+  std::vector<const Type*> elements_;
 };
 
 enum class ValueKind { ConstantInt, Argument, Function, BasicBlock, Instruction };
@@ -98,11 +104,14 @@ public:
   const Type& pointerType() const noexcept { return pointer_; }
   const Type& labelType() const noexcept { return label_; }
   const Type& intType(unsigned bits);
+  const Type& arrayType(const Type& element, std::size_t count);
+  const Type& structureType(const std::vector<const Type*>& elements);
   ConstantInt& integer(const Type& type, std::uint64_t bits);
 
 private:
   Type void_, double_, pointer_, label_;
   std::map<unsigned, std::unique_ptr<Type>> integers_;
+  std::vector<std::unique_ptr<Type>> aggregates_;
   std::map<std::pair<unsigned, std::uint64_t>, std::unique_ptr<ConstantInt>> constants_;
 };
 
@@ -118,7 +127,7 @@ private:
   std::size_t index_;
 };
 
-enum class Opcode { Add, Sub, Mul, ICmp, Phi, Alloca, Load, Store, Call, Br, CondBr, Ret, Unreachable };
+enum class Opcode { Add, Sub, Mul, ICmp, Phi, Alloca, GEP, Load, Store, Call, Br, CondBr, Ret, Unreachable };
 enum class Predicate { EQ, NE, SLT, SLE, SGT, SGE, ULT, ULE, UGT, UGE };
 
 class Instruction final : public Value {
@@ -128,6 +137,8 @@ public:
   Predicate predicate() const noexcept { return predicate_; }
   const Type* memoryType() const noexcept { return memory_type_; }
   bool isVolatile() const noexcept { return volatile_; }
+  // Constant, zero-base aggregate GEP subset; null means malformed or not GEP.
+  const Type* indexedType() const noexcept;
   BasicBlock& block() const noexcept { return block_; }
   bool isTerminator() const noexcept;
   std::size_t operandCount() const noexcept { return operands_.size(); }
@@ -164,6 +175,7 @@ public:
   bool terminated() const noexcept;
   // Inserts after existing phis, including in an already terminated block.
   Instruction& insertPhi(const Type& type);
+  Instruction& insertAlloca(const Type& type);
   void erase(Instruction& instruction);
 
 private:
@@ -253,6 +265,7 @@ public:
   Instruction& compare(Predicate predicate, Value& left, Value& right);
   Instruction& phi(const Type& type);
   Instruction& allocate(const Type& type);
+  Instruction& addressElement(Value& address, const Type& source, const std::vector<unsigned>& path);
   Instruction& load(const Type& type, Value& address, bool is_volatile = false);
   Instruction& store(Value& value, Value& address, bool is_volatile = false);
   Instruction& call(Function& function, const std::vector<Value*>& arguments);

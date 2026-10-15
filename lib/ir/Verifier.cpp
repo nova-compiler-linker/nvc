@@ -93,10 +93,21 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
         break;
       case Opcode::Alloca:
         if (arity(0) && (instruction.type().kind() != TypeKind::Pointer ||
-                         !instruction.memoryType() || !instruction.memoryType()->isFirstClass() ||
+                         !instruction.memoryType() || !instruction.memoryType()->isStorable() ||
                          &instruction.memoryType()->context() != &function.type().context() ||
                          instruction.isVolatile()))
           error(Code::TypeMismatch, "invalid scalar alloca type");
+        break;
+      case Opcode::GEP:
+        if (instruction.type().kind() != TypeKind::Pointer || !instruction.indexedType() ||
+            &instruction.memoryType()->context() != &function.type().context() || instruction.isVolatile()) {
+          error(Code::TypeMismatch, "invalid constant aggregate GEP");
+        } else if (instruction.operand(0).kind() == ValueKind::Instruction) {
+          const auto& base = static_cast<const Instruction&>(instruction.operand(0));
+          if ((base.opcode() == Opcode::Alloca && base.memoryType() != instruction.memoryType()) ||
+              (base.opcode() == Opcode::GEP && base.indexedType() != instruction.memoryType()))
+            error(Code::TypeMismatch, "GEP source does not match addressed type");
+        }
         break;
       case Opcode::Load:
       case Opcode::Store: {
@@ -111,6 +122,8 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
           const auto& allocation = static_cast<const Instruction&>(address);
           if (allocation.opcode() == Opcode::Alloca && allocation.memoryType() != &value_type)
             error(Code::TypeMismatch, "direct scalar stack access does not match allocated type");
+          if (allocation.opcode() == Opcode::GEP && allocation.indexedType() != &value_type)
+            error(Code::TypeMismatch, "GEP access does not match indexed type");
         }
         break;
       }

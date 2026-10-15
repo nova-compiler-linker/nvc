@@ -29,6 +29,16 @@ std::string typeText(const Type& type) {
   case TypeKind::Double: return "double";
   case TypeKind::Pointer: return "ptr";
   case TypeKind::Label: return "label";
+  case TypeKind::Array:
+    return "[" + std::to_string(type.elementCount()) + " x " + typeText(type.elementType(0)) + "]";
+  case TypeKind::Structure: {
+    std::string result = "{ ";
+    for (std::size_t i = 0; i < type.elementCount(); ++i) {
+      if (i) result += ", ";
+      result += typeText(type.elementType(i));
+    }
+    return result + " }";
+  }
   }
   throw std::logic_error("unknown IR type");
 }
@@ -113,6 +123,10 @@ public:
     case Opcode::Load:
       output_ << "load " << (instruction.isVolatile() ? "volatile " : "")
               << typeText(instruction.type()) << ", " << typed(operand(0));
+      break;
+    case Opcode::GEP:
+      output_ << "getelementptr " << typeText(*instruction.memoryType()) << ", " << typed(operand(0));
+      for (std::size_t i = 1; i < instruction.operandCount(); ++i) output_ << ", " << typed(operand(i));
       break;
     case Opcode::Store:
       output_ << "store " << (instruction.isVolatile() ? "volatile " : "")

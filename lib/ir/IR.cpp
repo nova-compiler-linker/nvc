@@ -22,6 +22,10 @@ Type::Type(Context& context, TypeKind kind, unsigned bits)
 bool Type::isFirstClass() const noexcept {
   return kind_ == TypeKind::Integer || kind_ == TypeKind::Double || kind_ == TypeKind::Pointer;
 }
+const Type& Type::elementType(std::size_t index) const {
+  if (index >= count_) throw std::out_of_range("aggregate element index");
+  return *elements_.at(kind_ == TypeKind::Array ? 0 : index);
+}
 
 Value::Value(const Type& type, ValueKind kind) : type_(type), kind_(kind) {}
 Value::~Value() { assert(uses_.empty() && "destroying an IR value with live uses"); }
@@ -66,6 +70,30 @@ const Type& Context::intType(unsigned bits) {
   if (!type) type.reset(new Type(*this, TypeKind::Integer, bits));
   return *type;
 }
+const Type& Context::arrayType(const Type& element, std::size_t count) {
+  sameContext(element, *this);
+  require(element.isStorable() && count > 0, "array requires storable elements and a positive count");
+  for (const auto& type : aggregates_)
+    if (type->kind() == TypeKind::Array && type->count_ == count && type->elements_[0] == &element)
+      return *type;
+  auto type = std::unique_ptr<Type>(new Type(*this, TypeKind::Array));
+  type->count_ = count; type->elements_ = {&element};
+  aggregates_.push_back(std::move(type));
+  return *aggregates_.back();
+}
+const Type& Context::structureType(const std::vector<const Type*>& elements) {
+  require(!elements.empty(), "initial structure subset requires at least one field");
+  for (const auto* element : elements) {
+    require(element != nullptr && element->isStorable(), "structure requires storable fields");
+    sameContext(*element, *this);
+  }
+  for (const auto& type : aggregates_)
+    if (type->kind() == TypeKind::Structure && type->elements_ == elements) return *type;
+  auto type = std::unique_ptr<Type>(new Type(*this, TypeKind::Structure));
+  type->count_ = elements.size(); type->elements_ = elements;
+  aggregates_.push_back(std::move(type));
+  return *aggregates_.back();
+}
 
 ConstantInt& Context::integer(const Type& type, std::uint64_t bits) {
   sameContext(type, *this);
@@ -106,6 +134,23 @@ void Instruction::appendOperand(Value& value) {
   operands_.push_back(std::unique_ptr<Use>(new Use(*this, value)));
 }
 void Instruction::dropReferences() noexcept { operands_.clear(); }
+const Type* Instruction::indexedType() const noexcept {
+  if (opcode_ != Opcode::GEP || !memory_type_ || !memory_type_->isStorable() ||
+      operandCount() < 2 || operand(0).type().kind() != TypeKind::Pointer) return nullptr;
+  const Type* result = memory_type_;
+  for (std::size_t i = 1; i < operandCount(); ++i) {
+    const auto& index = operand(i);
+    if (index.kind() != ValueKind::ConstantInt || !index.type().isInteger() || index.type().bits() != 32)
+      return nullptr;
+    const auto n = static_cast<const ConstantInt&>(index).bits();
+    if (i == 1) { if (n != 0) return nullptr; }
+    else {
+      if (!result->isAggregate() || n >= result->elementCount()) return nullptr;
+      result = &result->elementType(static_cast<std::size_t>(n));
+    }
+  }
+  return result;
+}
 
 void Instruction::addIncoming(Value& value, BasicBlock& predecessor) {
   require(opcode_ == Opcode::Phi, "incoming edges require a phi instruction");
@@ -138,6 +183,18 @@ Instruction& BasicBlock::insertPhi(const Type& type) {
   auto* result = instruction.get();
   auto position = std::find_if(instructions_.begin(), instructions_.end(),
                                [](const auto& item) { return item->opcode() != Opcode::Phi; });
+  instructions_.insert(position, std::move(instruction));
+  function_.noteMutation(false);
+  return *result;
+}
+Instruction& BasicBlock::insertAlloca(const Type& type) {
+  sameContext(type, this->type().context());
+  require(type.isStorable(), "alloca requires a storable type");
+  auto instruction = std::unique_ptr<Instruction>(new Instruction(
+      type.context().pointerType(), Opcode::Alloca, *this, {}, Predicate::EQ, &type));
+  auto* result = instruction.get();
+  auto position = std::find_if(instructions_.begin(), instructions_.end(),
+                             [](const auto& item) { return item->opcode() != Opcode::Phi; });
   instructions_.insert(position, std::move(instruction));
   function_.noteMutation(false);
   return *result;
@@ -261,8 +318,26 @@ Instruction& Builder::phi(const Type& type) {
 }
 Instruction& Builder::allocate(const Type& type) {
   sameContext(type, block_->type().context());
-  require(type.isFirstClass(), "scalar alloca requires a first-class element type");
+  require(type.isStorable(), "alloca requires a storable element type");
   return emit(block_->type().context().pointerType(), Opcode::Alloca, {}, Predicate::EQ, &type);
+}
+Instruction& Builder::addressElement(Value& address, const Type& source, const std::vector<unsigned>& path) {
+  sameContext(source, block_->type().context());
+  require(source.isStorable() && address.type().kind() == TypeKind::Pointer, "invalid GEP base type");
+  const Type* element = &source;
+  for (unsigned index : path) {
+    require(element->isAggregate() && index < element->elementCount(), "GEP index outside aggregate");
+    element = &element->elementType(index);
+  }
+  if (address.kind() == ValueKind::Instruction) {
+    const auto& base = static_cast<const Instruction&>(address);
+    require(base.opcode() != Opcode::Alloca || base.memoryType() == &source, "GEP source type mismatch");
+    require(base.opcode() != Opcode::GEP || base.indexedType() == &source, "nested GEP source mismatch");
+  }
+  auto& context = source.context();
+  std::vector<Value*> operands{&address, &context.integer(context.intType(32), 0)};
+  for (unsigned index : path) operands.push_back(&context.integer(context.intType(32), index));
+  return emit(context.pointerType(), Opcode::GEP, operands, Predicate::EQ, &source);
 }
 Instruction& Builder::load(const Type& type, Value& address, bool is_volatile) {
   require(type.isFirstClass(), "load requires a first-class result type");
@@ -271,6 +346,8 @@ Instruction& Builder::load(const Type& type, Value& address, bool is_volatile) {
     const auto& definition = static_cast<const Instruction&>(address);
     require(definition.opcode() != Opcode::Alloca || definition.memoryType() == &type,
             "direct scalar stack load must match allocated type");
+    require(definition.opcode() != Opcode::GEP || definition.indexedType() == &type,
+            "GEP load must match element type");
   }
   return emit(type, Opcode::Load, {&address}, Predicate::EQ, &type, is_volatile);
 }
@@ -281,6 +358,8 @@ Instruction& Builder::store(Value& value, Value& address, bool is_volatile) {
     const auto& definition = static_cast<const Instruction&>(address);
     require(definition.opcode() != Opcode::Alloca || definition.memoryType() == &value.type(),
             "direct scalar stack store must match allocated type");
+    require(definition.opcode() != Opcode::GEP || definition.indexedType() == &value.type(),
+            "GEP store must match element type");
   }
   return emit(block_->type().context().voidType(), Opcode::Store, {&value, &address},
               Predicate::EQ, &value.type(), is_volatile);
