@@ -41,6 +41,7 @@ private:
   std::map<std::uint32_t, const Type*> types_;
   std::map<std::uint32_t, Value*> slots_;
   std::map<std::uint32_t, Value*> globals_;
+  std::map<std::uint32_t, Value*> evaluated_;
   std::set<std::uint32_t> primary_, active_expr_, active_stmt_;
   std::set<std::uint32_t> node_ids_;
   Function* function_ = nullptr;
@@ -75,6 +76,7 @@ private:
   void rootsEnter();
   void rootsLeave();
   void rootValue(Value& value);
+  void initializeRootSlot(Value& address, const Type& type);
   Value& heap(std::size_t bytes, std::size_t alignment, const std::vector<std::size_t>& pointers, std::size_t stride = 0, std::size_t repeat = 1);
   Value& offset(Value& address, std::size_t bytes);
   Value& readAt(Value& address, std::size_t bytes, const Type& type);
@@ -431,7 +433,7 @@ void Lowerer::declareFunctions() {
     for (auto p : f->parameters) {
       const auto& v = variable(p);
       const bool address = v.binding != ast::BindingMode::Value ||
-        (f->linkage == ast::Linkage::ImportedNative && builtin(v.type, ast::BuiltinKind::String));
+        (f->linkage == ast::Linkage::ImportedNative && type(v.type).isAggregate());
       parameters.push_back(address ? &context().pointerType() : &type(v.type));
     }
     if (f->linkage == ast::Linkage::ImportedNative && builtin(f->result.type, ast::BuiltinKind::String))
@@ -455,7 +457,7 @@ void Lowerer::local(ast::DeclId id) {
       fail("lowering_invalid_ast", "reference initializer must produce a borrow address");
     slots_[id.value] = &address; return;
   }
-  auto& address = slot(type(v.type)); slots_[id.value] = &address;
+  auto& address = slot(type(v.type)); slots_[id.value] = &address; initializeRootSlot(address, type(v.type));
   if (v.initializer) {
     if (!sameType(v.type, expression(*v.initializer).info.type) || expression(*v.initializer).info.category != ast::Category::Value)
       fail("lowering_invalid_ast", "initializer requires explicit conversion to the local value type");
@@ -467,7 +469,7 @@ void Lowerer::lowerFunction(ast::DeclId id) {
   if (function(id).execution != ast::ExecutionKind::Sync) { lowerAsync(id); return; }
   function_id_ = id.value; function_ = functions_.at(id.value); block_ = &function_->addBlock();
   rootsEnter();
-  slots_.clear(); loops_.clear(); scope_handles_.clear(); scope_stack_.clear();
+  evaluated_.clear(); slots_.clear(); loops_.clear(); scope_handles_.clear(); scope_stack_.clear();
   const auto& f = function(id);
   if (f.self_parameter) { auto& self = slot(context().pointerType()); builder().store(function_->argument(0), self); slots_[f.self_parameter->value] = &self; }
   for (std::size_t i = 0; i < f.parameters.size(); ++i) {
@@ -617,11 +619,7 @@ Value* Lowerer::emit(ast::ExprId id) {
   const auto& e = expression(id); auto* previous = current_; current_ = &e.node;
   if (active_expr_.size() + active_stmt_.size() > 512) fail("lowering_capacity", "AST nesting exceeds the supported depth of 512");
   if (!active_expr_.insert(id.value).second) fail("lowering_invalid_ast", "expression evaluation cycle");
-  if (e.info.borrow) {
-    const auto& borrow = lookup(unit_.borrows, *e.info.borrow, "borrow");
-    if (borrow.lifetime_check == ast::LifetimeCheck::RequiresRuntimeValidation)
-      fail("lowering_runtime_abi", "runtime borrow validation binding is missing");
-  }
+
   auto* result = emitPayload(e);
   if (!block_->terminated()) {
     if (e.info.category == ast::Category::Void) {
@@ -633,7 +631,27 @@ Value* Lowerer::emit(ast::ExprId id) {
     }
     if (e.info.completion == ast::Completion::NoNormalCompletion) fail("lowering_invalid_ast", "NoNormalCompletion expression unexpectedly falls through");
   }
-  if (result && !block_->terminated()) rootValue(*result);
+  if (result && !block_->terminated()) {
+    rootValue(*result); evaluated_[id.value] = result;
+    if (e.info.borrow) {
+      const auto& borrow = lookup(unit_.borrows, *e.info.borrow, "borrow");
+      if (borrow.lifetime_check == ast::LifetimeCheck::RequiresRuntimeValidation) {
+        Value* owner = nullptr;
+        if (borrow.owner_value) {
+          auto known = evaluated_.find(borrow.owner_value->value);
+          if (known == evaluated_.end()) fail("lowering_invalid_ast", "borrow owner_value was not already evaluated");
+          owner = known->second;
+          if (owner->type().isAggregate()) owner = &(&owner->type() == &arrayType() ? arrayPart(*owner, 0) : stringPart(*owner, 0));
+        } else if (borrow.root_declaration) {
+          auto known = slots_.find(borrow.root_declaration->value);
+          if (known == slots_.end()) fail("lowering_invalid_ast", "borrow root is outside the current function");
+          owner = known->second;
+        }
+        if (!owner || result->type().kind() != TypeKind::Pointer) fail("lowering_invalid_ast", "runtime borrow check lacks a concrete owner/address");
+        (void)rt("borrow_validate", context().voidType(), {result, owner, &integer(32, static_cast<std::int64_t>(borrow.origin))});
+      }
+    }
+  }
   active_expr_.erase(id.value); current_ = previous; return result;
 }
 Value* Lowerer::emitPayload(const ast::Expr& e) {
@@ -757,7 +775,12 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
       if (!target.info.access.may_write_place || (target.info.category != ast::Category::Place && target.info.category != ast::Category::Borrow) ||
           expression(n.value).info.category != ast::Category::Value || !sameType(target.info.type, expression(n.value).info.type)) fail("lowering_invalid_ast", "assignment requires writable target and converted value");
       auto* address = emit(n.target); if (block_->terminated()) return nullptr;
-      auto* value = emit(n.value); if (!block_->terminated()) mark(builder().store(requireValue(value), requireValue(address)));
+      auto* value = emit(n.value);
+      if (!block_->terminated() && std::holds_alternative<ast::StreamType>(semanticType(target.info.type))) {
+        auto& old = builder().load(context().pointerType(), requireValue(address));
+        auto& ready = rt("stream_abandon", context().intType(1), {&old, frame_}); suspendOn(ready);
+      }
+      if (!block_->terminated()) mark(builder().store(requireValue(value), requireValue(address)));
       return nullptr;
     },
     [&](const ast::MultiAssignExpr& n) -> Value* {
@@ -935,7 +958,66 @@ Value* Lowerer::lowerBuiltin(const ast::CallExpr& n) {
     if (expression(id).info.category != ast::Category::Value) string = &builder().load(stringType(), requireValue(string));
     auto& length = stringPart(requireValue(string), 1); return &mark(builder().cast(Opcode::Trunc, length, context().intType(32)));
   }
-  fail("lowering_runtime_abi", "builtin requires a registered Runtime ABI entry point");
+  if (f.builtin == ast::BuiltinOperation::ArrayLength) {
+    ast::ExprId id{};
+    if (n.receiver) id = *n.receiver; else if (n.arguments.size() == 1) id = n.arguments.front().expression;
+    else fail("lowering_invalid_ast", "array length requires one receiver");
+    const auto& semantic = semanticType(expression(id).info.type);
+    if (!std::holds_alternative<ast::FixedArrayType>(semantic) && !std::holds_alternative<ast::ArrayParameterType>(semantic)) fail("lowering_invalid_ast", "array length receiver type mismatch");
+    auto* value = emit(id); if (block_->terminated()) return nullptr;
+    if (expression(id).info.category != ast::Category::Value) value = &builder().load(arrayType(), requireValue(value));
+    auto& shape = arrayPart(requireValue(value), 1); auto& length = shapeValue(shape, 1);
+    return &mark(builder().cast(Opcode::Trunc, length, context().intType(32)));
+  }
+  if (f.builtin == ast::BuiltinOperation::Input) {
+    if (n.arguments.size() != 1 || n.arguments[0].binding != ast::BindingMode::MutableAlias || n.arguments[0].effect != ast::ParameterEffectKind::InitializeOnNormalReturn) fail("lowering_invalid_ast", "input requires an explicit InitializeOnNormalReturn mutable output");
+    auto id = n.arguments[0].expression; auto* address = emit(id); if (block_->terminated()) return nullptr;
+    const auto* b = std::get_if<ast::BuiltinType>(&semanticType(expression(id).info.type));
+    if (!b || b->kind == ast::BuiltinKind::Void) fail("lowering_invalid_ast", "invalid input output type");
+    (void)rt("input", context().voidType(), {&integer(32, static_cast<std::int64_t>(b->kind)), &requireValue(address)}); return nullptr;
+  }
+  if (f.builtin == ast::BuiltinOperation::Print || f.builtin == ast::BuiltinOperation::Println || f.builtin == ast::BuiltinOperation::Format) {
+    struct Argument { Value* value; ast::TypeId type; ast::Category category; };
+    std::vector<Argument> arguments;
+    auto append = [&](ast::ExprId id) {
+      auto* value = emit(id); if (!block_->terminated()) arguments.push_back({&requireValue(value), expression(id).info.type, expression(id).info.category});
+    };
+    // Every source argument is evaluated once, left-to-right, before formatting.
+    if (n.receiver) append(*n.receiver);
+    for (const auto& argument : n.arguments) { if (block_->terminated()) return nullptr; append(argument.expression); }
+    if (block_->terminated()) return nullptr;
+    auto& packed = slot(context().arrayType(context().intType(8), std::max<std::size_t>(1, arguments.size()*24)));
+    Value* output = nullptr;
+    if (f.builtin == ast::BuiltinOperation::Format && !arguments.empty() && arguments[0].category == ast::Category::Borrow) {
+      if (!builtin(arguments[0].type, ast::BuiltinKind::String)) fail("lowering_invalid_ast", "format output must be string");
+      output = arguments[0].value; arguments.erase(arguments.begin());
+    }
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+      auto argument = arguments[i]; auto& semantic = semanticType(argument.type);
+      if (argument.category != ast::Category::Value) argument.value = &builder().load(type(argument.type), *argument.value);
+      unsigned tag = 0;
+      if (const auto* primitive = std::get_if<ast::BuiltinType>(&semantic)) tag = static_cast<unsigned>(primitive->kind);
+      else if (std::holds_alternative<ast::ClassType>(semantic)) {
+        auto& table = readAt(*argument.value, 0, context().pointerType()); auto& hook = readAt(table, 16, context().pointerType());
+        auto& available = builder().compare(Predicate::NE, hook, context().nullPointer());
+        auto& invoke = function_->addBlock(); auto& fallback = function_->addBlock(); auto& merge = function_->addBlock(); builder().conditionalBranch(available, invoke, fallback);
+        block_ = &invoke; auto& converted = builder().indirectCall(hook, stringType(), {&context().pointerType()}, {argument.value}); rootValue(converted);
+        auto* invoke_end = block_; builder().branch(merge);
+        block_ = &fallback; auto& class_name = readAt(table, 0, stringType()); builder().branch(merge);
+        block_ = &merge; auto& result = builder().phi(stringType()); result.addIncoming(converted, *invoke_end); result.addIncoming(class_name, fallback);
+        argument.value = &result; tag = static_cast<unsigned>(ast::BuiltinKind::String);
+      } else fail("lowering_invalid_ast", "format argument is not a supported builtin or class value");
+      if (tag == static_cast<unsigned>(ast::BuiltinKind::Void)) fail("lowering_invalid_ast", "void formatting argument");
+      writeAt(packed, i*24, integer(32, tag)); writeAt(packed, i*24+4, integer(32, 0)); writeAt(packed, i*24+8, *argument.value);
+    }
+    if (f.builtin == ast::BuiltinOperation::Format) {
+      auto& result = rt("format", stringType(), {&packed, &integer(32, static_cast<std::int64_t>(arguments.size()))}); rootValue(result);
+      if (output) { mark(builder().store(result, *output)); return nullptr; }
+      return &result;
+    }
+    (void)rt("write", context().voidType(), {&packed, &integer(32, static_cast<std::int64_t>(arguments.size())), &integer(32, f.builtin == ast::BuiltinOperation::Println)}); return nullptr;
+  }
+  fail("lowering_invalid_ast", "unknown builtin operation");
 }
 Value* Lowerer::lowerCall(const ast::CallExpr& n) {
   const auto& f = function(n.callee);
@@ -970,7 +1052,7 @@ Value* Lowerer::lowerCall(const ast::CallExpr& n) {
     auto& layout = classLayout(receiver_type->declaration);
     auto method = std::find(layout.methods.begin(), layout.methods.end(), n.callee.value);
     if (method == layout.methods.end()) fail("lowering_invalid_ast", "method absent from static receiver vtable");
-    auto& table = readAt(*receiver, 0, context().pointerType()); auto& address = readAt(table, static_cast<std::size_t>(method-layout.methods.begin())*8, context().pointerType());
+    auto& table = readAt(*receiver, 0, context().pointerType()); auto& address = readAt(table, 24+static_cast<std::size_t>(method-layout.methods.begin())*8, context().pointerType());
     std::vector<const Type*> parameters; for (const auto& a : target->second->arguments()) parameters.push_back(&a->type());
     call = &mark(builder().indirectCall(address, target->second->returnType(), parameters, arguments));
   } else {
@@ -1023,28 +1105,58 @@ void Lowerer::lowerRange(ast::StmtId id, const ast::ForRangeStmt& n) {
   loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
 void Lowerer::lowerEach(ast::StmtId id, const ast::ForEachStmt& n) {
-  if ((n.kind != ast::IterableKind::String && n.kind != ast::IterableKind::StringSlice) || !builtin(variable(n.variable).type, ast::BuiltinKind::Char))
-    fail("lowering_runtime_abi", "array/stream iteration requires a selected shape/task ABI");
   auto* value = emit(n.iterable); if (block_->terminated()) return;
-  if (!builtin(expression(n.iterable).info.type, ast::BuiltinKind::String)) fail("lowering_invalid_ast", "string iterable type mismatch");
-  if (expression(n.iterable).info.category != ast::Category::Value) value = &builder().load(stringType(), requireValue(value));
-  auto& pointer = stringPart(requireValue(value), 0); auto& length = stringPart(requireValue(value), 1);
+  const auto& semantic = semanticType(expression(n.iterable).info.type);
+  if (n.kind == ast::IterableKind::Stream) {
+    const auto* stream = std::get_if<ast::StreamType>(&semantic);
+    if (!async_ || !stream || !sameType(stream->element, variable(n.variable).type)) fail("lowering_invalid_ast", "stream iteration requires async context and matching element type");
+    auto& element = slot(type(stream->element)); slots_[n.variable.value] = &element;
+    auto& poll = function_->addBlock(); auto& body = function_->addBlock(); auto& next = function_->addBlock(); auto& exit = function_->addBlock();
+    builder().branch(poll); block_ = &poll;
+    auto& ready = rt("stream_poll", context().intType(1), {&requireValue(value), frame_}); suspendOn(ready);
+    auto& present = rt("stream_has_value", context().intType(1), {value}); builder().conditionalBranch(present, body, exit);
+    block_ = &body;
+    auto& address = rt("stream_value", context().pointerType(), {value}); auto& item = mark(builder().load(type(stream->element), address)); builder().store(item, element);
+    loops_[id.value] = {&exit, &next}; loop_depths_[id.value] = scope_stack_.size(); loop_streams_[id.value] = value;
+    (void)emit(n.body); if (!block_->terminated()) builder().branch(next);
+    block_ = &next; (void)rt("stream_consume", context().voidType(), {value}); builder().branch(poll);
+    loops_.erase(id.value); loop_depths_.erase(id.value); loop_streams_.erase(id.value); block_ = &exit; return;
+  }
+  Value* data = nullptr; Value* length = nullptr; ast::TypeId element_type{};
+  if (n.kind == ast::IterableKind::String || n.kind == ast::IterableKind::StringSlice) {
+    if (!builtin(expression(n.iterable).info.type, ast::BuiltinKind::String) || !builtin(variable(n.variable).type, ast::BuiltinKind::Char)) fail("lowering_invalid_ast", "string iterable type mismatch");
+    if (expression(n.iterable).info.category != ast::Category::Value) value = &builder().load(stringType(), requireValue(value));
+    data = &stringPart(requireValue(value), 0); length = &stringPart(requireValue(value), 1); element_type = variable(n.variable).type;
+  } else {
+    if (const auto* fixed = std::get_if<ast::FixedArrayType>(&semantic)) element_type = fixed->element;
+    else if (const auto* parameter = std::get_if<ast::ArrayParameterType>(&semantic); parameter && parameter->element) element_type = *parameter->element;
+    else fail("lowering_invalid_ast", "erased array parameter cannot be iterated");
+    if (!sameType(element_type, variable(n.variable).type)) fail("lowering_invalid_ast", "array iteration element type mismatch");
+    if (expression(n.iterable).info.category != ast::Category::Value) value = &builder().load(arrayType(), requireValue(value));
+    data = &arrayPart(requireValue(value), 0); auto& shape = arrayPart(requireValue(value), 1); length = &shapeValue(shape, 1);
+  }
   auto& index = slot(context().intType(64)); builder().store(integer(64, 0), index);
   if (slots_.count(n.variable.value)) fail("lowering_invalid_ast", "reused loop variable declaration");
-  auto& element = slot(context().intType(8)); slots_[n.variable.value] = &element;
+  auto& element = slot(type(element_type)); slots_[n.variable.value] = &element;
   auto& test = function_->addBlock(); auto& body = function_->addBlock(); auto& advance = function_->addBlock(); auto& exit = function_->addBlock();
   builder().branch(test); block_ = &test;
-  auto& i = builder().load(context().intType(64), index); auto& in_bounds = builder().compare(Predicate::ULT, i, length); builder().conditionalBranch(in_bounds, body, exit);
-  block_ = &body; auto& address = builder().pointerOffset(pointer, context().intType(8), i); auto& byte = builder().load(context().intType(8), address); builder().store(byte, element);
+  auto& i = builder().load(context().intType(64), index); auto& in_bounds = builder().compare(Predicate::ULT, i, *length); builder().conditionalBranch(in_bounds, body, exit);
+  block_ = &body; auto& bytes = builder().mul(i, integer(64, static_cast<std::int64_t>(valueSize(element_type))));
+  auto& address = builder().pointerOffset(*data, context().intType(8), bytes); auto& item = mark(builder().load(type(element_type), address)); builder().store(item, element);
   loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size(); (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
   block_ = &advance; auto& next = builder().add(i, integer(64, 1)); builder().store(next, index); builder().branch(test);
   loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
+
 void Lowerer::emit(ast::StmtId id) {
   const auto& s = statement(id); auto* previous = current_; current_ = &s.node;
   if (active_expr_.size() + active_stmt_.size() > 512 || !active_stmt_.insert(id.value).second) fail("lowering_invalid_ast", "statement cycle or excessive AST depth");
   std::visit(Visit{
-    [&](const ast::ExprStmt& n) { if (std::holds_alternative<ast::NoneLiteral>(expression(n.expression).payload)) fail("lowering_invalid_ast", "none is not an expression statement"); (void)emit(n.expression); },
+    [&](const ast::ExprStmt& n) { if (std::holds_alternative<ast::NoneLiteral>(expression(n.expression).payload)) fail("lowering_invalid_ast", "none is not an expression statement"); auto* discarded = emit(n.expression);
+      if (!block_->terminated() && std::holds_alternative<ast::StreamType>(semanticType(expression(n.expression).info.type))) {
+        auto& ready = rt("stream_abandon", context().intType(1), {discarded, frame_}); suspendOn(ready);
+      }
+    },
     [&](const ast::DeclStmt& n) { local(n.declaration); },
     [&](const ast::WhileStmt& n) { lowerWhile(id, n); },
     [&](const ast::ForRangeStmt& n) { lowerRange(id, n); },

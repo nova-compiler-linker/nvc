@@ -98,7 +98,7 @@ void Lowerer::lowerAsync(ast::DeclId id) {
   auto& resume = module().addFunction(ramp->name()+".resume", context().voidType(), {&context().pointerType()}, false, ir::Linkage::Internal);
   function_ = &resume; function_id_ = id.value; block_ = &resume.addBlock();
   async_ = true; generator_ = f.execution == ast::ExecutionKind::Generator; frame_ = &resume.argument(0); roots_ = nullptr;
-  slots_.clear(); loops_.clear(); loop_depths_.clear(); loop_streams_.clear(); scope_stack_.clear(); scope_handles_.clear(); parameter_offsets_.clear(); states_.clear(); frame_bytes_ = 16;
+  evaluated_.clear(); slots_.clear(); loops_.clear(); loop_depths_.clear(); loop_streams_.clear(); scope_stack_.clear(); scope_handles_.clear(); parameter_offsets_.clear(); states_.clear(); frame_bytes_ = 16;
   const auto& result_type = f.result.mode == ast::ResultMode::Value ? type(f.result.type) : context().pointerType();
   result_offset_ = reserveFrame(result_type);
   std::vector<std::size_t> pointer_map{8};

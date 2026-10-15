@@ -53,6 +53,10 @@ if(NOT MSVC)
   target_compile_options(nvc_lowering PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 if(BUILD_TESTING)
+  add_executable(nvc-lowering-tests tests/lowering/lowering_test.cpp)
+  target_link_libraries(nvc-lowering-tests PRIVATE nvc_lowering nvc_middle)
+  add_test(NAME middle.lowering COMMAND nvc-lowering-tests)
+  set_tests_properties(middle.lowering PROPERTIES TIMEOUT 30)
   add_executable(nvc-ir-tests tests/middle/ir_test.cpp)
   target_link_libraries(nvc-ir-tests PRIVATE nvc_ir)
   add_test(NAME middle.ir COMMAND nvc-ir-tests)
@@ -67,7 +71,7 @@ if(BUILD_TESTING)
   add_custom_target(check
     COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure
     DEPENDS nvc-ir-tests nvc-pass-tests nvc-optimization-tests nvc-pass-demo
-            nvc-diagnostics-tests nvc-diagnostics-middle-tests
+            nvc-diagnostics-tests nvc-diagnostics-middle-tests nvc-lowering-tests
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     USES_TERMINAL)
 endif()

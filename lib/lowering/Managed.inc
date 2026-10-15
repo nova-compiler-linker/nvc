@@ -88,8 +88,16 @@ Lowerer::ClassLayout& Lowerer::classLayout(ast::DeclId id) {
 }
 void Lowerer::installVtable(Value& object, ast::DeclId id) {
   auto& layout = classLayout(id);
-  auto& table = heap(std::max<std::size_t>(8, layout.methods.size()*8), 8, {});
-  for (std::size_t i = 0; i < layout.methods.size(); ++i) writeAt(table, i*8, *functions_.at(layout.methods[i]));
+  auto& table = heap(24 + layout.methods.size()*8, 8, {});
+  auto& name = stringLiteral(declaration(id).name); writeAt(table, 0, name);
+  Value* hook = &context().nullPointer();
+  for (auto method : layout.methods) if (declaration({method}).name == "__to_string__") {
+    const auto& f = function({method});
+    if (!f.parameters.empty() || !builtin(f.result.type, ast::BuiltinKind::String) || f.execution != ast::ExecutionKind::Sync) fail("lowering_invalid_ast", "invalid __to_string__ hook signature");
+    hook = functions_.at(method);
+  }
+  writeAt(table, 16, *hook);
+  for (std::size_t i = 0; i < layout.methods.size(); ++i) writeAt(table, 24+i*8, *functions_.at(layout.methods[i]));
   writeAt(object, 0, table);
 }
 Value& Lowerer::objectValue(ast::ExprId id) {
@@ -146,7 +154,7 @@ Value* Lowerer::arrayLiteral(const ast::ArrayLiteral& n, ast::TypeId id) {
   if (std::holds_alternative<ast::FixedArrayType>(semanticType(fixed->element)) || std::holds_alternative<ast::ArrayParameterType>(semanticType(fixed->element))) fail("lowering_invalid_ast", "array element cannot itself be an array");
   std::uint64_t count = 1;
   for (auto dimension : fixed->dimensions) {
-    if (!dimension || dimension > std::numeric_limits<std::int32_t>::max() || count > std::numeric_limits<std::uint32_t>::max()/dimension) fail("lowering_capacity", "array dimension/product exceeds supported size");
+    if (!dimension || dimension > std::numeric_limits<std::int32_t>::max() || count > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())/dimension) fail("lowering_capacity", "array dimension/product exceeds supported size");
     count *= dimension;
   }
   if (count != n.elements.size()) fail("lowering_invalid_ast", "array literal shape/count mismatch");
@@ -215,4 +223,17 @@ bool Lowerer::parameterType(ast::TypeId argument, ast::TypeId parameter) {
   if (const auto* fixed = std::get_if<ast::FixedArrayType>(&semanticType(argument))) return !erased->element || sameType(*erased->element, fixed->element);
   if (const auto* actual = std::get_if<ast::ArrayParameterType>(&semanticType(argument))) return !erased->element || (actual->element && sameType(*erased->element, *actual->element));
   return false;
+}
+void Lowerer::initializeRootSlot(Value& address, const Type& type) {
+  if (type.kind() != TypeKind::Pointer && !type.isAggregate()) return;
+  // This only initializes the GC bookkeeping representation. It does not mark a
+  // Nova binding initialized or authorize a source-level read.
+  if (type.kind() == TypeKind::Pointer) builder().store(context().nullPointer(), address);
+  else {
+    auto& first = builder().addressElement(address, type, {0}); builder().store(context().nullPointer(), first);
+    auto& second = builder().addressElement(address, type, {1});
+    if (&type == &arrayType()) builder().store(context().nullPointer(), second);
+    else builder().store(integer(64, 0), second);
+  }
+  if (roots_ && !async_) (void)rt("root_slot", context().voidType(), {roots_, &address, &integer(32, type.kind() == TypeKind::Pointer ? 1 : &type == &arrayType() ? 3 : 2)});
 }
