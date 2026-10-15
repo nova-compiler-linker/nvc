@@ -43,6 +43,15 @@ private:
   std::map<std::uint32_t, Value*> slots_;
   std::map<std::uint32_t, Value*> globals_;
   std::map<std::uint32_t, Value*> evaluated_;
+  std::set<const Value*> borrow_handles_;
+  std::map<std::uint32_t,Value*> borrow_values_;
+  std::vector<Value*> regions_;
+  std::map<std::uint32_t,Value*> all_regions_;
+  std::map<std::uint32_t,std::size_t> loop_region_depths_;
+  Value& borrowAddress(Value& handle);
+  Value& makeBorrow(Value& address, const ast::Expr& expression);
+  void leaveRegions(std::size_t depth);
+
   std::set<std::uint32_t> primary_, active_expr_, active_stmt_;
   std::set<std::uint32_t> node_ids_;
   Function* function_ = nullptr;
@@ -528,6 +537,7 @@ void Lowerer::local(ast::DeclId id) {
     slots_[id.value] = &address; return;
   }
   auto& address = slot(type(v.type)); slots_[id.value] = &address; initializeRootSlot(address, type(v.type));
+  if(!regions_.empty())(void)rt("region_bind",context().voidType(),{regions_.back(),&address});
   if (v.initializer) {
     if (!sameType(v.type, expression(*v.initializer).info.type) || expression(*v.initializer).info.category != ast::Category::Value)
       fail("lowering_invalid_ast", "initializer requires explicit conversion to the local value type");
@@ -538,18 +548,21 @@ void Lowerer::local(ast::DeclId id) {
 void Lowerer::lowerFunction(ast::DeclId id) {
   if (function(id).execution != ast::ExecutionKind::Sync) { lowerAsync(id); return; }
   function_id_ = id.value; function_ = functions_.at(id.value); block_ = &function_->addBlock();
+  borrow_handles_.clear();borrow_values_.clear();regions_.clear();all_regions_.clear();loop_region_depths_.clear();
   rootsEnter();
+  auto& function_region=rt("region_enter",context().pointerType(),{&context().nullPointer()});regions_.push_back(&function_region);all_regions_[function(id).function_scope.value]=&function_region;
   evaluated_.clear(); slots_.clear(); loops_.clear(); scope_handles_.clear(); scope_stack_.clear();
   const auto& f = function(id);
   if (f.self_parameter) { auto& self = slot(context().pointerType()); builder().store(function_->argument(0), self); slots_[f.self_parameter->value] = &self; rootValue(function_->argument(0)); }
   for (std::size_t i = 0; i < f.parameters.size(); ++i) {
     const auto pid = f.parameters[i]; const auto& v = variable(pid);
-    if (v.binding != ast::BindingMode::Value) slots_[pid.value] = &function_->argument(i + (f.self_parameter ? 1 : 0));
+    if (v.binding != ast::BindingMode::Value) { slots_[pid.value] = &function_->argument(i + (f.self_parameter ? 1 : 0)); borrow_handles_.insert(slots_[pid.value]); }
     else {
       auto& address = slot(type(v.type)); slots_[pid.value] = &address;
       if (f.linkage == ast::Linkage::ImportedNative && builtin(v.type, ast::BuiltinKind::String))
         builder().store(builder().load(stringType(), function_->argument(i + (f.self_parameter ? 1 : 0))), address);
       else builder().store(function_->argument(i + (f.self_parameter ? 1 : 0)), address);
+      if(!regions_.empty())(void)rt("region_bind",context().voidType(),{regions_.back(),&address});
     }
   }
   ctor_preamble_ = false;
@@ -578,7 +591,7 @@ void Lowerer::lowerFunction(ast::DeclId id) {
   } else fail("lowering_invalid_ast", "definition lacks a body");
   if (!block_->terminated()) {
     if (!function_->returnType().isVoid()) fail("lowering_invalid_ast", "non-void function has a reachable fallthrough");
-    rootsLeave(); builder().retVoid();
+    leaveRegions(0); rootsLeave(); builder().retVoid();
   }
   function_ = nullptr; block_ = nullptr; function_id_ = 0;
 }
@@ -719,25 +732,9 @@ Value* Lowerer::emit(ast::ExprId id) {
     if (e.info.completion == ast::Completion::NoNormalCompletion) fail("lowering_invalid_ast", "NoNormalCompletion expression unexpectedly falls through");
   }
   if (result && !block_->terminated()) {
+    if (e.info.category == ast::Category::Borrow && !borrow_handles_.count(result)) result = &makeBorrow(*result,e);
     rootValue(*result); evaluated_[id.value] = result;
-    if (e.info.borrow) {
-      const auto& borrow = lookup(unit_.borrows, *e.info.borrow, "borrow");
-      if (borrow.lifetime_check == ast::LifetimeCheck::RequiresRuntimeValidation) {
-        Value* owner = nullptr;
-        if (borrow.owner_value) {
-          auto known = evaluated_.find(borrow.owner_value->value);
-          if (known == evaluated_.end()) fail("lowering_invalid_ast", "borrow owner_value was not already evaluated");
-          owner = known->second;
-          if (owner->type().isAggregate()) owner = &(&owner->type() == &arrayType() ? arrayPart(*owner, 0) : stringPart(*owner, 0));
-        } else if (borrow.root_declaration) {
-          auto known = slots_.find(borrow.root_declaration->value);
-          if (known == slots_.end()) fail("lowering_invalid_ast", "borrow root is outside the current function");
-          owner = known->second;
-        }
-        if (!owner || result->type().kind() != TypeKind::Pointer) fail("lowering_invalid_ast", "runtime borrow check lacks a concrete owner/address");
-        (void)rt("borrow_validate", context().voidType(), {result, owner, &integer(32, static_cast<std::int64_t>(borrow.origin))});
-      }
-    }
+    if (e.info.borrow) borrow_values_[e.info.borrow->value] = result;
   }
   active_expr_.erase(id.value); current_ = previous; return result;
 }
@@ -753,7 +750,8 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
       const auto& v = variable(n.declaration);
       if (e.info.category != ast::Category::Place || !sameType(v.type, e.info.type)) fail("lowering_invalid_ast", "variable reference must be a place of its declared type");
       if (e.info.access.may_write_place && (v.binding_readonly || v.binding == ast::BindingMode::ReadOnlyAlias || v.binding == ast::BindingMode::CallReadOnlyAlias)) fail("lowering_invalid_ast", "readonly variable advertised as writable");
-      auto found = slots_.find(n.declaration.value); if (found != slots_.end()) return found->second;
+      auto found = slots_.find(n.declaration.value);
+      if (found != slots_.end()) return v.binding == ast::BindingMode::Value ? found->second : &borrowAddress(*found->second);
       auto global = globals_.find(n.declaration.value); if (global != globals_.end()) return global->second;
       fail("lowering_invalid_ast", "variable used before its declaration or outside this function");
     },
@@ -761,6 +759,7 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
       const auto& source = expression(n.place);
       if ((source.info.category != ast::Category::Place && source.info.category != ast::Category::Borrow) || !source.info.access.may_read || !sameType(source.info.type, e.info.type)) fail("lowering_invalid_ast", "Read requires a readable place/borrow of the same type");
       auto* address = emit(n.place); if (block_->terminated()) return nullptr;
+      if (source.info.category == ast::Category::Borrow) address = &borrowAddress(requireValue(address));
       return &mark(builder().load(type(e.info.type), requireValue(address)));
     },
     [&](const ast::BindReferenceExpr& n) -> Value* {
@@ -862,6 +861,7 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
       if (!target.info.access.may_write_place || (target.info.category != ast::Category::Place && target.info.category != ast::Category::Borrow) ||
           expression(n.value).info.category != ast::Category::Value || !sameType(target.info.type, expression(n.value).info.type)) fail("lowering_invalid_ast", "assignment requires writable target and converted value");
       auto* address = emit(n.target); if (block_->terminated()) return nullptr;
+      if(target.info.category==ast::Category::Borrow)address=&borrowAddress(requireValue(address));
       auto* value = emit(n.value);
       if (!block_->terminated() && std::holds_alternative<ast::StreamType>(semanticType(target.info.type))) {
         auto& old = builder().load(context().pointerType(), requireValue(address));
@@ -875,10 +875,16 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
       for (std::size_t i = 0; i < n.targets.size(); ++i) {
         const auto& target = expression(n.targets[i]);
         if (!target.info.access.may_write_place || !sameType(target.info.type, expression(n.values[i]).info.type) || expression(n.values[i]).info.category != ast::Category::Value) fail("lowering_invalid_ast", "invalid multi-assignment binding");
-        addresses.push_back(emit(n.targets[i])); if (block_->terminated()) return nullptr;
+        auto* address=emit(n.targets[i]); if (block_->terminated()) return nullptr;
+        if(target.info.category==ast::Category::Borrow)address=&borrowAddress(requireValue(address)); addresses.push_back(address);
       }
       for (auto id : n.values) { values.push_back(emit(id)); if (block_->terminated()) return nullptr; }
-      for (std::size_t i = 0; i < addresses.size(); ++i) mark(builder().store(requireValue(values[i]), requireValue(addresses[i])));
+      for (std::size_t i = 0; i < addresses.size(); ++i) {
+        if(std::holds_alternative<ast::StreamType>(semanticType(expression(n.targets[i]).info.type))) {
+          auto& old=builder().load(context().pointerType(),requireValue(addresses[i]));auto& ready=rt("stream_abandon",context().intType(1),{&old,frame_});suspendOn(ready);
+        }
+        mark(builder().store(requireValue(values[i]),requireValue(addresses[i])));
+      }
       return nullptr;
     },
     [&](const ast::CallExpr& n) -> Value* { return lowerCall(n); },
@@ -888,7 +894,7 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
         fail("lowering_runtime_abi", "array shape/element layout ABI is not selected, or invalid string index");
       auto* object = emit(n.object); if (block_->terminated()) return nullptr;
       Value* string = object;
-      if (expression(n.object).info.category != ast::Category::Value) string = &builder().load(stringType(), requireValue(object));
+      if (expression(n.object).info.category != ast::Category::Value) { auto* address=object; if(expression(n.object).info.category==ast::Category::Borrow)address=&borrowAddress(requireValue(address)); string=&builder().load(stringType(),requireValue(address)); }
       auto& data = stringPart(requireValue(string), 0); auto& length = stringPart(requireValue(string), 1);
       auto* index = emit(n.indices[0]); if (block_->terminated()) return nullptr;
       if (!builtin(expression(n.indices[0]).info.type, ast::BuiltinKind::Int)) fail("lowering_invalid_ast", "string index must be int");
@@ -901,7 +907,7 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
         fail("lowering_invalid_ast", "string slice requires readonly borrowed string");
       auto* object = emit(n.string); if (block_->terminated()) return nullptr;
       Value* string = object;
-      if (expression(n.string).info.category != ast::Category::Value) string = &builder().load(stringType(), requireValue(object));
+      if (expression(n.string).info.category != ast::Category::Value) { auto* address=object; if(expression(n.string).info.category==ast::Category::Borrow)address=&borrowAddress(requireValue(address)); string=&builder().load(stringType(),requireValue(address)); }
       auto& data = stringPart(requireValue(string), 0); auto& length = stringPart(requireValue(string), 1);
       auto* begin = emit(n.begin); if (block_->terminated()) return nullptr;
       auto* end = emit(n.end); if (block_->terminated()) return nullptr;
@@ -931,6 +937,9 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
 
 Value* Lowerer::lowerBlock(const ast::BlockExpr& block) {
   const auto depth = scope_stack_.size();
+  const auto region_depth=regions_.size();
+  Value* parent=regions_.empty()?static_cast<Value*>(&context().nullPointer()):regions_.back();
+  auto& region=rt("region_enter",context().pointerType(),{parent});regions_.push_back(&region);all_regions_[block.scope.value]=&region;
   if (async_) {
     auto& task = readAt(*frame_, 8, context().pointerType());
     auto& scope = rt("scope_enter", context().pointerType(), {&task});
@@ -954,7 +963,8 @@ Value* Lowerer::lowerBlock(const ast::BlockExpr& block) {
   for (std::size_t i = begin; i < block.statements.size(); ++i) { if (block_->terminated()) break; emit(block.statements[i]); }
   Value* tail = !block_->terminated() && block.tail ? emit(*block.tail) : nullptr;
   if (!block_->terminated()) exitScopes(depth);
-  scope_stack_.resize(depth); return tail;
+  if(!block_->terminated())leaveRegions(region_depth);
+  regions_.resize(region_depth);scope_stack_.resize(depth); return tail;
 }
 Value* Lowerer::lowerIf(const ast::IfExpr& n, const ast::ExprInfo& info) {
   if (!builtin(expression(n.condition).info.type, ast::BuiltinKind::Bool)) fail("lowering_invalid_ast", "if condition must be bool");
@@ -1042,7 +1052,7 @@ Value* Lowerer::lowerBuiltin(const ast::CallExpr& n) {
     else fail("lowering_invalid_ast", "length requires exactly one string receiver");
     if (!builtin(expression(id).info.type, ast::BuiltinKind::String)) fail("lowering_invalid_ast", "string length operand type mismatch");
     auto* string = emit(id); if (block_->terminated()) return nullptr;
-    if (expression(id).info.category != ast::Category::Value) string = &builder().load(stringType(), requireValue(string));
+    if (expression(id).info.category != ast::Category::Value) { auto* address=string; if(expression(id).info.category==ast::Category::Borrow)address=&borrowAddress(requireValue(address)); string=&builder().load(stringType(),requireValue(address)); }
     auto& length = stringPart(requireValue(string), 1); return &mark(builder().cast(Opcode::Trunc, length, context().intType(32)));
   }
   if (f.builtin == ast::BuiltinOperation::ArrayLength) {
@@ -1052,7 +1062,7 @@ Value* Lowerer::lowerBuiltin(const ast::CallExpr& n) {
     const auto& semantic = semanticType(expression(id).info.type);
     if (!std::holds_alternative<ast::FixedArrayType>(semantic) && !std::holds_alternative<ast::ArrayParameterType>(semantic)) fail("lowering_invalid_ast", "array length receiver type mismatch");
     auto* value = emit(id); if (block_->terminated()) return nullptr;
-    if (expression(id).info.category != ast::Category::Value) value = &builder().load(arrayType(), requireValue(value));
+    if (expression(id).info.category != ast::Category::Value) { auto* address=value; if(expression(id).info.category==ast::Category::Borrow)address=&borrowAddress(requireValue(address)); value=&builder().load(arrayType(),requireValue(address)); }
     auto& shape = arrayPart(requireValue(value), 1); auto& length = shapeValue(shape, 1);
     return &mark(builder().cast(Opcode::Trunc, length, context().intType(32)));
   }
@@ -1061,7 +1071,7 @@ Value* Lowerer::lowerBuiltin(const ast::CallExpr& n) {
     auto id = n.arguments[0].expression; auto* address = emit(id); if (block_->terminated()) return nullptr;
     const auto* b = std::get_if<ast::BuiltinType>(&semanticType(expression(id).info.type));
     if (!b || b->kind == ast::BuiltinKind::Void) fail("lowering_invalid_ast", "invalid input output type");
-    (void)rt("input", context().voidType(), {&integer(32, static_cast<std::int64_t>(b->kind)), &requireValue(address)}); return nullptr;
+    (void)rt("input", context().voidType(), {&integer(32, static_cast<std::int64_t>(b->kind)), &borrowAddress(requireValue(address))}); return nullptr;
   }
   if (f.builtin == ast::BuiltinOperation::Print || f.builtin == ast::BuiltinOperation::Println || f.builtin == ast::BuiltinOperation::Format) {
     struct Argument { Value* value; ast::TypeId type; ast::Category category; };
@@ -1077,11 +1087,11 @@ Value* Lowerer::lowerBuiltin(const ast::CallExpr& n) {
     Value* output = nullptr;
     if (f.builtin == ast::BuiltinOperation::Format && !arguments.empty() && arguments[0].category == ast::Category::Borrow) {
       if (!builtin(arguments[0].type, ast::BuiltinKind::String)) fail("lowering_invalid_ast", "format output must be string");
-      output = arguments[0].value; arguments.erase(arguments.begin());
+      output = &borrowAddress(*arguments[0].value); arguments.erase(arguments.begin());
     }
     for (std::size_t i = 0; i < arguments.size(); ++i) {
       auto argument = arguments[i]; auto& semantic = semanticType(argument.type);
-      if (argument.category != ast::Category::Value) argument.value = &builder().load(type(argument.type), *argument.value);
+      if (argument.category != ast::Category::Value) {if(argument.category==ast::Category::Borrow)argument.value=&borrowAddress(*argument.value);argument.value=&builder().load(type(argument.type),*argument.value);}
       unsigned tag = 0;
       if (const auto* primitive = std::get_if<ast::BuiltinType>(&semantic)) tag = static_cast<unsigned>(primitive->kind);
       else if (std::holds_alternative<ast::ClassType>(semantic)) {
@@ -1129,6 +1139,7 @@ Value* Lowerer::lowerCall(const ast::CallExpr& n) {
         (builtin(parameter.type, ast::BuiltinKind::String) || type(parameter.type).isAggregate())) {
       auto& descriptor = slot(type(parameter.type)); builder().store(requireValue(value), descriptor); value = &descriptor;
     }
+        if (parameter.binding != ast::BindingMode::Value && f.linkage == ast::Linkage::ImportedNative) value = &borrowAddress(requireValue(value));
     arguments.push_back(&requireValue(value));
   }
   Instruction* call = nullptr;
@@ -1146,6 +1157,7 @@ Value* Lowerer::lowerCall(const ast::CallExpr& n) {
     if (n.dispatch != ast::DispatchKind::Direct && n.dispatch != ast::DispatchKind::Super) fail("lowering_invalid_ast", "invalid call dispatch kind");
     call = &mark(builder().call(*target->second, arguments));
   }
+  if (!deferred && f.result.mode != ast::ResultMode::Value && f.linkage != ast::Linkage::ImportedNative) borrow_handles_.insert(call);
   if (deferred) {
     auto scope = scope_handles_.find(n.task_owner->value);
     if (scope == scope_handles_.end() || scope_stack_.empty() || scope_stack_.back().id != n.task_owner->value) fail("lowering_invalid_ast", "task owner is not the nearest active lexical block");
@@ -1161,7 +1173,7 @@ void Lowerer::lowerWhile(ast::StmtId id, const ast::WhileStmt& n) {
   auto& test = function_->addBlock(); auto& body = function_->addBlock(); auto& exit = function_->addBlock();
   builder().branch(test); block_ = &test; auto* condition = emit(n.condition);
   if (!block_->terminated()) builder().conditionalBranch(requireValue(condition), body, exit);
-  loops_[id.value] = {&exit, &test}; loop_depths_[id.value] = scope_stack_.size(); block_ = &body; (void)emit(n.body);
+  loops_[id.value] = {&exit, &test}; loop_depths_[id.value] = scope_stack_.size(); loop_region_depths_[id.value]=regions_.size(); block_ = &body; (void)emit(n.body);
   if (!block_->terminated()) builder().branch(test);
   loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
@@ -1187,7 +1199,7 @@ void Lowerer::lowerRange(ast::StmtId id, const ast::ForRangeStmt& n) {
   auto& ascending = builder().compare(Predicate::SLT, current, last); auto& descending = builder().compare(Predicate::SGT, current, last);
   auto& continues = builder().select(positive, ascending, descending); builder().conditionalBranch(continues, body, exit);
   block_ = &body; auto& element = builder().cast(Opcode::Trunc, current, context().intType(32)); builder().store(element, variable_slot);
-  loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size();
+  loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size(); loop_region_depths_[id.value]=regions_.size();
   (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
   block_ = &advance; auto& next = builder().add(current, increment); builder().store(next, cursor); builder().branch(test);
   loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
@@ -1205,7 +1217,7 @@ void Lowerer::lowerEach(ast::StmtId id, const ast::ForEachStmt& n) {
     auto& present = rt("stream_has_value", context().intType(1), {value}); builder().conditionalBranch(present, body, exit);
     block_ = &body;
     auto& address = rt("stream_value", context().pointerType(), {value}); auto& item = mark(builder().load(type(stream->element), address)); builder().store(item, element);
-    loops_[id.value] = {&exit, &next}; loop_depths_[id.value] = scope_stack_.size(); loop_streams_[id.value] = value;
+    loops_[id.value] = {&exit, &next}; loop_depths_[id.value] = scope_stack_.size(); loop_region_depths_[id.value]=regions_.size(); loop_streams_[id.value] = value;
     (void)emit(n.body); if (!block_->terminated()) builder().branch(next);
     block_ = &next; (void)rt("stream_consume", context().voidType(), {value}); builder().branch(poll);
     loops_.erase(id.value); loop_depths_.erase(id.value); loop_streams_.erase(id.value); block_ = &exit; return;
@@ -1231,7 +1243,7 @@ void Lowerer::lowerEach(ast::StmtId id, const ast::ForEachStmt& n) {
   auto& i = builder().load(context().intType(64), index); auto& in_bounds = builder().compare(Predicate::ULT, i, *length); builder().conditionalBranch(in_bounds, body, exit);
   block_ = &body; auto& bytes = builder().mul(i, integer(64, static_cast<std::int64_t>(valueSize(element_type))));
   auto& address = builder().pointerOffset(*data, context().intType(8), bytes); auto& item = mark(builder().load(type(element_type), address)); builder().store(item, element);
-  loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size(); (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
+  loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size(); loop_region_depths_[id.value]=regions_.size(); (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
   block_ = &advance; auto& next = builder().add(i, integer(64, 1)); builder().store(next, index); builder().branch(test);
   loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
@@ -1258,7 +1270,7 @@ void Lowerer::emit(ast::StmtId id) {
         if (!generator_ && !type(f.result.type).isVoid() && (!n.value || !sameType(f.result.type, expression(*n.value).info.type))) fail("lowering_invalid_ast", "async return type mismatch");
         finishTask(value); return;
       }
-      exitScopes(0); rootsLeave();
+      exitScopes(0); leaveRegions(0); rootsLeave();
       if (function_->returnType().isVoid()) {
         if (value) fail("lowering_invalid_ast", "void return carries a value");
         mark(builder().retVoid());
@@ -1269,10 +1281,10 @@ void Lowerer::emit(ast::StmtId id) {
         mark(builder().ret(requireValue(value)));
       }
     },
-    [&](const ast::BreakStmt& n) { auto loop = loops_.find(n.loop.value); if (loop == loops_.end()) fail("lowering_invalid_ast", "break target is not an enclosing loop"); exitScopes(loop_depths_.at(n.loop.value));
+    [&](const ast::BreakStmt& n) { auto loop = loops_.find(n.loop.value); if (loop == loops_.end()) fail("lowering_invalid_ast", "break target is not an enclosing loop"); exitScopes(loop_depths_.at(n.loop.value)); leaveRegions(loop_region_depths_.at(n.loop.value));
       if (auto stream = loop_streams_.find(n.loop.value); stream != loop_streams_.end()) { auto& ready = rt("stream_abandon", context().intType(1), {stream->second, frame_}); suspendOn(ready); }
       mark(builder().branch(*loop->second.exit)); },
-    [&](const ast::ContinueStmt& n) { auto loop = loops_.find(n.loop.value); if (loop == loops_.end()) fail("lowering_invalid_ast", "continue target is not an enclosing loop"); exitScopes(loop_depths_.at(n.loop.value)); mark(builder().branch(*loop->second.next)); },
+    [&](const ast::ContinueStmt& n) { auto loop = loops_.find(n.loop.value); if (loop == loops_.end()) fail("lowering_invalid_ast", "continue target is not an enclosing loop"); exitScopes(loop_depths_.at(n.loop.value)); leaveRegions(loop_region_depths_.at(n.loop.value)); mark(builder().branch(*loop->second.next)); },
     [&](const ast::YieldStmt& n) {
       if (!async_ || !generator_ || n.function.value != function_id_ || !sameType(function({function_id_}).result.type, expression(n.value).info.type)) fail("lowering_invalid_ast", "invalid generator yield");
       auto* value = emit(n.value); if (block_->terminated()) return;
