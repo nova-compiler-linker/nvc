@@ -118,7 +118,7 @@ private:
   std::size_t index_;
 };
 
-enum class Opcode { Add, Sub, Mul, ICmp, Phi, Call, Br, CondBr, Ret, Unreachable };
+enum class Opcode { Add, Sub, Mul, ICmp, Phi, Alloca, Load, Store, Call, Br, CondBr, Ret, Unreachable };
 enum class Predicate { EQ, NE, SLT, SLE, SGT, SGE, ULT, ULE, UGT, UGE };
 
 class Instruction final : public Value {
@@ -126,6 +126,8 @@ public:
   ~Instruction() override;
   Opcode opcode() const noexcept { return opcode_; }
   Predicate predicate() const noexcept { return predicate_; }
+  const Type* memoryType() const noexcept { return memory_type_; }
+  bool isVolatile() const noexcept { return volatile_; }
   BasicBlock& block() const noexcept { return block_; }
   bool isTerminator() const noexcept;
   std::size_t operandCount() const noexcept { return operands_.size(); }
@@ -140,12 +142,15 @@ private:
   friend class BasicBlock;
   friend class Module;
   Instruction(const Type& type, Opcode opcode, BasicBlock& block,
-              const std::vector<Value*>& operands, Predicate predicate);
+              const std::vector<Value*>& operands, Predicate predicate,
+              const Type* memory_type = nullptr, bool is_volatile = false);
   void appendOperand(Value& value);
   void dropReferences() noexcept;
   Opcode opcode_;
   Predicate predicate_;
   BasicBlock& block_;
+  const Type* memory_type_;
+  bool volatile_;
   std::vector<std::unique_ptr<Use>> operands_;
 };
 
@@ -156,6 +161,8 @@ public:
     return instructions_;
   }
   bool terminated() const noexcept;
+  // Inserts after existing phis, including in an already terminated block.
+  Instruction& insertPhi(const Type& type);
   void erase(Instruction& instruction);
 
 private:
@@ -173,6 +180,8 @@ public:
   const std::string& name() const noexcept { return name_; }
   const Type& returnType() const noexcept { return return_type_; }
   bool isDeclaration() const noexcept { return declaration_; }
+  std::uint64_t revision() const noexcept { return revision_; }
+  std::uint64_t cfgRevision() const noexcept { return cfg_revision_; }
   const std::vector<std::unique_ptr<Argument>>& arguments() const noexcept {
     return arguments_;
   }
@@ -182,12 +191,17 @@ public:
 
 private:
   friend class Module;
+  friend class Use;
+  friend class BasicBlock;
+  void noteMutation(bool cfg) noexcept;
   Function(Module& module, std::string name, const Type& result,
            const std::vector<const Type*>& parameters, bool declaration);
   Module& module_;
   std::string name_;
   const Type& return_type_;
   bool declaration_;
+  std::uint64_t revision_ = 0;
+  std::uint64_t cfg_revision_ = 0;
   std::vector<std::unique_ptr<Argument>> arguments_;
   std::vector<std::unique_ptr<BasicBlock>> blocks_;
 };
@@ -228,6 +242,9 @@ public:
   Instruction& mul(Value& left, Value& right);
   Instruction& compare(Predicate predicate, Value& left, Value& right);
   Instruction& phi(const Type& type);
+  Instruction& allocate(const Type& type);
+  Instruction& load(const Type& type, Value& address, bool is_volatile = false);
+  Instruction& store(Value& value, Value& address, bool is_volatile = false);
   Instruction& call(Function& function, const std::vector<Value*>& arguments);
   Instruction& branch(BasicBlock& destination);
   Instruction& conditionalBranch(Value& condition, BasicBlock& yes, BasicBlock& no);
@@ -238,7 +255,8 @@ public:
 private:
   Instruction& arithmetic(Opcode opcode, Value& left, Value& right);
   Instruction& emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,
-                    Predicate predicate = Predicate::EQ);
+                    Predicate predicate = Predicate::EQ, const Type* memory_type = nullptr,
+                    bool is_volatile = false);
   BasicBlock* block_;
 };
 

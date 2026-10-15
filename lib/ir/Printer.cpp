@@ -107,6 +107,17 @@ public:
         output_ << "[ " << reference(operand(i)) << ", " << reference(operand(i + 1)) << " ]";
       }
       break;
+    case Opcode::Alloca:
+      output_ << "alloca " << typeText(*instruction.memoryType());
+      break;
+    case Opcode::Load:
+      output_ << "load " << (instruction.isVolatile() ? "volatile " : "")
+              << typeText(instruction.type()) << ", " << typed(operand(0));
+      break;
+    case Opcode::Store:
+      output_ << "store " << (instruction.isVolatile() ? "volatile " : "")
+              << typed(operand(0)) << ", " << typed(operand(1));
+      break;
     case Opcode::Call:
       output_ << "call " << typeText(instruction.type()) << " " << reference(operand(0)) << "(";
       for (std::size_t i = 1; i < instruction.operandCount(); ++i) {

@@ -91,6 +91,29 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
             instruction.operandCount() % 2 != 0)
           error(Code::InvalidPhi, "phi requires a first-class type and incoming value/block pairs");
         break;
+      case Opcode::Alloca:
+        if (arity(0) && (instruction.type().kind() != TypeKind::Pointer ||
+                         !instruction.memoryType() || !instruction.memoryType()->isFirstClass() ||
+                         &instruction.memoryType()->context() != &function.type().context() ||
+                         instruction.isVolatile()))
+          error(Code::TypeMismatch, "invalid scalar alloca type");
+        break;
+      case Opcode::Load:
+      case Opcode::Store: {
+        const bool load = instruction.opcode() == Opcode::Load;
+        if (!arity(load ? 1 : 2)) break;
+        const auto& address = instruction.operand(load ? 0 : 1);
+        const auto& value_type = load ? instruction.type() : instruction.operand(0).type();
+        if (address.type().kind() != TypeKind::Pointer || !value_type.isFirstClass() ||
+            instruction.memoryType() != &value_type || (!load && !instruction.type().isVoid()))
+          error(Code::TypeMismatch, "invalid scalar memory access type");
+        if (address.kind() == ValueKind::Instruction) {
+          const auto& allocation = static_cast<const Instruction&>(address);
+          if (allocation.opcode() == Opcode::Alloca && allocation.memoryType() != &value_type)
+            error(Code::TypeMismatch, "direct scalar stack access does not match allocated type");
+        }
+        break;
+      }
       case Opcode::Call:
         if (instruction.operandCount() == 0 || instruction.operand(0).kind() != ValueKind::Function) {
           error(Code::OperandShape, "direct call requires a function operand");

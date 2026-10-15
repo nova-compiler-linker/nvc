@@ -41,10 +41,14 @@ Use::Use(Instruction& user, Value& value) : user_(user) { set(&value); }
 Use::~Use() { set(nullptr); }
 void Use::set(Value* value) {
   if (value == value_) return;
+  const bool cfg = user_.isTerminator() &&
+      ((value_ && value_->kind() == ValueKind::BasicBlock) ||
+       (value && value->kind() == ValueKind::BasicBlock));
   // Register first: allocation failure must leave the old edge intact.
   if (value) value->addUse(*this);
   if (value_) value_->removeUse(*this);
   value_ = value;
+  user_.block().function().noteMutation(cfg);
 }
 
 ConstantInt::ConstantInt(const Type& type, std::uint64_t bits)
@@ -75,8 +79,10 @@ Argument::Argument(const Type& type, Function& function, std::size_t index)
     : Value(type, ValueKind::Argument), function_(function), index_(index) {}
 
 Instruction::Instruction(const Type& type, Opcode opcode, BasicBlock& block,
-                         const std::vector<Value*>& operands, Predicate predicate)
-    : Value(type, ValueKind::Instruction), opcode_(opcode), predicate_(predicate), block_(block) {
+                         const std::vector<Value*>& operands, Predicate predicate,
+                         const Type* memory_type, bool is_volatile)
+    : Value(type, ValueKind::Instruction), opcode_(opcode), predicate_(predicate), block_(block),
+      memory_type_(memory_type), volatile_(is_volatile) {
   for (auto* value : operands) {
     require(value != nullptr, "null instruction operand");
     appendOperand(*value);
@@ -118,8 +124,22 @@ bool BasicBlock::terminated() const noexcept {
   return !instructions_.empty() && instructions_.back()->isTerminator();
 }
 Instruction& BasicBlock::append(std::unique_ptr<Instruction> instruction) {
+  const bool cfg = instruction->isTerminator();
   instructions_.push_back(std::move(instruction));
+  function_.noteMutation(cfg);
   return *instructions_.back();
+}
+Instruction& BasicBlock::insertPhi(const Type& type) {
+  sameContext(type, this->type().context());
+  require(type.isFirstClass(), "phi requires a first-class type");
+  auto instruction = std::unique_ptr<Instruction>(
+      new Instruction(type, Opcode::Phi, *this, {}, Predicate::EQ));
+  auto* result = instruction.get();
+  auto position = std::find_if(instructions_.begin(), instructions_.end(),
+                               [](const auto& item) { return item->opcode() != Opcode::Phi; });
+  instructions_.insert(position, std::move(instruction));
+  function_.noteMutation(false);
+  return *result;
 }
 void BasicBlock::erase(Instruction& instruction) {
   require(&instruction.block() == this, "instruction is in another block");
@@ -127,7 +147,9 @@ void BasicBlock::erase(Instruction& instruction) {
   auto found = std::find_if(instructions_.begin(), instructions_.end(),
                             [&](const auto& item) { return item.get() == &instruction; });
   require(found != instructions_.end(), "instruction is not in this block");
+  const bool cfg = instruction.isTerminator();
   instructions_.erase(found);
+  function_.noteMutation(cfg);
 }
 
 Function::Function(Module& module, std::string name, const Type& result,
@@ -141,7 +163,12 @@ Argument& Function::argument(std::size_t index) const { return *arguments_.at(in
 BasicBlock& Function::addBlock() {
   require(!declaration_, "cannot add a block to an external declaration");
   blocks_.push_back(std::unique_ptr<BasicBlock>(new BasicBlock(*this)));
+  noteMutation(true);
   return *blocks_.back();
+}
+void Function::noteMutation(bool cfg) noexcept {
+  ++revision_;
+  if (cfg) ++cfg_revision_;
 }
 
 Module::Module(Context& context, std::string name, TargetDescription target)
@@ -172,11 +199,11 @@ Function& Module::addFunction(std::string name, const Type& result,
 }
 
 Instruction& Builder::emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,
-                           Predicate predicate) {
+                           Predicate predicate, const Type* memory_type, bool is_volatile) {
   sameContext(type, block_->type().context());
   require(!block_->terminated(), "cannot insert after a terminator");
   return block_->append(std::unique_ptr<Instruction>(
-      new Instruction(type, opcode, *block_, operands, predicate)));
+      new Instruction(type, opcode, *block_, operands, predicate, memory_type, is_volatile)));
 }
 Instruction& Builder::arithmetic(Opcode opcode, Value& left, Value& right) {
   require(left.type().isInteger() && &left.type() == &right.type(),
@@ -200,6 +227,32 @@ Instruction& Builder::phi(const Type& type) {
                       [](const auto& instruction) { return instruction->opcode() == Opcode::Phi; }),
           "phi instructions must precede non-phi instructions");
   return emit(type, Opcode::Phi, {});
+}
+Instruction& Builder::allocate(const Type& type) {
+  sameContext(type, block_->type().context());
+  require(type.isFirstClass(), "scalar alloca requires a first-class element type");
+  return emit(block_->type().context().pointerType(), Opcode::Alloca, {}, Predicate::EQ, &type);
+}
+Instruction& Builder::load(const Type& type, Value& address, bool is_volatile) {
+  require(type.isFirstClass(), "load requires a first-class result type");
+  require(address.type().kind() == TypeKind::Pointer, "load requires a pointer address");
+  if (address.kind() == ValueKind::Instruction) {
+    const auto& definition = static_cast<const Instruction&>(address);
+    require(definition.opcode() != Opcode::Alloca || definition.memoryType() == &type,
+            "direct scalar stack load must match allocated type");
+  }
+  return emit(type, Opcode::Load, {&address}, Predicate::EQ, &type, is_volatile);
+}
+Instruction& Builder::store(Value& value, Value& address, bool is_volatile) {
+  require(value.type().isFirstClass(), "store requires a first-class value");
+  require(address.type().kind() == TypeKind::Pointer, "store requires a pointer address");
+  if (address.kind() == ValueKind::Instruction) {
+    const auto& definition = static_cast<const Instruction&>(address);
+    require(definition.opcode() != Opcode::Alloca || definition.memoryType() == &value.type(),
+            "direct scalar stack store must match allocated type");
+  }
+  return emit(block_->type().context().voidType(), Opcode::Store, {&value, &address},
+              Predicate::EQ, &value.type(), is_volatile);
 }
 Instruction& Builder::call(Function& function, const std::vector<Value*>& arguments) {
   require(&function.module() == &block_->function().module(), "callee belongs to another module");
