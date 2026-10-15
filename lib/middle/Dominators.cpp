@@ -1,0 +1,165 @@
+#include "nvc/middle/Dominators.h"
+
+#include <algorithm>
+#include <set>
+#include <stdexcept>
+
+namespace nvc::middle {
+using namespace ir;
+
+DominatorTree::DominatorTree(Function& function)
+    : function_(function), cfg_revision_(function.cfgRevision()) {
+  if (function.isDeclaration() || function.blocks().empty())
+    throw std::invalid_argument("domtree requires a nonempty function definition");
+  for (const auto& block : function.blocks()) {
+    indices_[block.get()] = blocks_.size();
+    blocks_.push_back(block.get());
+  }
+  const auto count = blocks_.size();
+  predecessors_.resize(count);
+  successors_.resize(count);
+  children_.resize(count);
+  frontiers_.resize(count);
+  immediate_.assign(count, nullptr);
+  for (std::size_t b = 0; b < count; ++b) {
+    const auto& block = *blocks_[b];
+    if (!block.terminated()) throw std::invalid_argument("domtree requires terminated blocks");
+    const auto& terminator = *block.instructions().back();
+    auto edge = [&](std::size_t operand) {
+      if (terminator.operand(operand).kind() != ValueKind::BasicBlock)
+        throw std::invalid_argument("CFG target is not a block");
+      const auto* target = static_cast<const BasicBlock*>(&terminator.operand(operand));
+      auto found = indices_.find(target);
+      if (found == indices_.end()) throw std::invalid_argument("CFG target is in another function");
+      successors_[b].push_back(target);
+      predecessors_[found->second].push_back(&block);
+    };
+    if (terminator.opcode() == Opcode::Br) {
+      if (terminator.operandCount() != 1) throw std::invalid_argument("invalid branch arity");
+      edge(0);
+    } else if (terminator.opcode() == Opcode::CondBr) {
+      if (terminator.operandCount() != 3) throw std::invalid_argument("invalid branch arity");
+      edge(1);
+      edge(2);
+    }
+  }
+  if (!predecessors_[0].empty()) throw std::invalid_argument("entry block has predecessors");
+
+  reachable_.assign(count, false);
+  std::vector<std::size_t> work{0};
+  while (!work.empty()) {
+    const auto b = work.back();
+    work.pop_back();
+    if (reachable_[b]) continue;
+    reachable_[b] = true;
+    for (const auto* next : successors_[b]) work.push_back(indices_.at(next));
+  }
+
+  dominators_.assign(count, std::vector<bool>(count, true));
+  dominators_[0].assign(count, false);
+  dominators_[0][0] = true;
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t b = 1; b < count; ++b) {
+      if (!reachable_[b]) continue;
+      std::vector<bool> next(count, true);
+      for (const auto* predecessor : predecessors_[b]) {
+        const auto p = indices_.at(predecessor);
+        if (!reachable_[p]) continue;
+        for (std::size_t d = 0; d < count; ++d) next[d] = next[d] && dominators_[p][d];
+      }
+      next[b] = true;
+      if (next != dominators_[b]) {
+        dominators_[b] = std::move(next);
+        changed = true;
+      }
+    }
+  }
+
+  for (std::size_t b = 1; b < count; ++b) {
+    if (!reachable_[b]) continue;
+    std::size_t best_depth = 0;
+    for (std::size_t d = 0; d < count; ++d) {
+      if (d == b || !reachable_[d] || !dominators_[b][d]) continue;
+      const auto depth = static_cast<std::size_t>(
+          std::count(dominators_[d].begin(), dominators_[d].end(), true));
+      if (depth > best_depth) {
+        best_depth = depth;
+        immediate_[b] = blocks_[d];
+      }
+    }
+    if (!immediate_[b]) throw std::logic_error("reachable block has no immediate dominator");
+    children_[indices_.at(immediate_[b])].push_back(blocks_[b]);
+  }
+
+  std::vector<std::set<std::size_t>> frontier_indices(count);
+  for (std::size_t b = 1; b < count; ++b) {
+    if (!reachable_[b]) continue;
+    std::set<std::size_t> unique_predecessors;
+    for (const auto* predecessor : predecessors_[b])
+      if (reachable_[indices_.at(predecessor)]) unique_predecessors.insert(indices_.at(predecessor));
+    if (unique_predecessors.size() < 2) continue;
+    for (const auto p : unique_predecessors) {
+      const BasicBlock* runner = blocks_[p];
+      while (runner && runner != immediate_[b]) {
+        const auto r = indices_.at(runner);
+        frontier_indices[r].insert(b);
+        runner = immediate_[r];
+      }
+    }
+  }
+  for (std::size_t b = 0; b < count; ++b)
+    for (const auto f : frontier_indices[b]) frontiers_[b].push_back(blocks_[f]);
+}
+
+bool DominatorTree::fresh() const noexcept { return function_.cfgRevision() == cfg_revision_; }
+std::size_t DominatorTree::indexOf(const BasicBlock& block) const {
+  if (!fresh()) throw std::logic_error("dominator snapshot invalidated by CFG mutation");
+  auto found = indices_.find(&block);
+  if (found == indices_.end()) throw std::invalid_argument("block is not in this dominator tree");
+  return found->second;
+}
+bool DominatorTree::reachable(const BasicBlock& block) const { return reachable_[indexOf(block)]; }
+bool DominatorTree::dominates(const BasicBlock& definition, const BasicBlock& use) const {
+  const auto d = indexOf(definition), u = indexOf(use);
+  // Unreachable uses are vacuously dominated, matching the verifier convention.
+  return !reachable_[u] || (reachable_[d] && dominators_[u][d]);
+}
+const BasicBlock* DominatorTree::immediateDominator(const BasicBlock& block) const {
+  return immediate_[indexOf(block)];
+}
+const std::vector<const BasicBlock*>& DominatorTree::predecessors(const BasicBlock& block) const {
+  return predecessors_[indexOf(block)];
+}
+const std::vector<const BasicBlock*>& DominatorTree::successors(const BasicBlock& block) const {
+  return successors_[indexOf(block)];
+}
+const std::vector<const BasicBlock*>& DominatorTree::children(const BasicBlock& block) const {
+  return children_[indexOf(block)];
+}
+const std::vector<const BasicBlock*>& DominatorTree::frontier(const BasicBlock& block) const {
+  return frontiers_[indexOf(block)];
+}
+
+std::shared_ptr<const DominatorTree> FunctionAnalysisManager::dominatorTree(Function& function) {
+  if (&function.module() != &module_)
+    throw std::invalid_argument("analysis manager cannot analyze another module");
+  auto& cached = dominators_[&function];
+  if (!cached || !cached->fresh()) {
+    cached = std::make_shared<DominatorTree>(function);
+    ++build_counts_[&function];
+  }
+  return cached;
+}
+void FunctionAnalysisManager::invalidate(Function& function, bool preserves_cfg) {
+  if (&function.module() != &module_)
+    throw std::invalid_argument("analysis manager cannot invalidate another module");
+  if (!preserves_cfg) dominators_.erase(&function);
+}
+std::size_t FunctionAnalysisManager::dominatorBuildCount(const Function& function) const {
+  auto found = build_counts_.find(&function);
+  return found == build_counts_.end() ? 0 : found->second;
+}
+
+} // namespace nvc::middle
