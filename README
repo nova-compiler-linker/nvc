@@ -1,2 +1,31 @@
-# NVC 
-Nova Official Compiler
+# NVC
+
+Nova 编译器中端，C++17 自研，目标优先 x86-64。语言实施规范仅取自 docs/spec/，冲突优先第 2、3、4 章。
+
+开发范围见 AGENTS.md；AST 交接契约与 36 项 Pass 保留集分别位于：
+
+- docs/middle-end/Nova-AST交接契约-单文件版.md
+- docs/middle-end/passes.md
+
+当前已实现底层 IR 的类型、整数常量、使用关系、函数、基本块、phi、分支、直接调用、基础校验和确定性文本输出。支持的整数宽度为 1–64 位；double/ptr 支持签名与值传递，不含浮点运算或内存操作。
+
+AST lowering、内存/聚合/全局对象、运行时 ABI 和正式 Pass 管线尚未实现。底层 add/sub/mul 为无溢出标志的整数 IR 运算，不代表已完成 Nova 的溢出 trap lowering。
+
+示例使用 x86_64-unknown-unknown，只指定架构，不选择目标 OS 或完整 DataLayout；它是 IR 基础设施演示，尚不是可交付后端的完整编译结果。
+
+构建与测试（已安装 CMake 时）：
+
+    cmake -S . -B build -DBUILD_TESTING=ON
+    cmake --build build
+    ctest --test-dir build --output-on-failure
+    ./build/nvc-ir-demo
+
+直接使用可用 C++17 编译器检查：
+
+    sh tools/check-middle.sh
+
+编译器支持 AddressSanitizer/UndefinedBehaviorSanitizer 时：
+
+    NVC_SANITIZE=1 sh tools/check-middle.sh
+
+检查脚本不依赖 LLVM、网络或外部测试框架，临时构建产物在退出后清理。目标配置由调用方显式提供，不由运行示例的宿主机器推导。
