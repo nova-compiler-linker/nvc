@@ -1,0 +1,69 @@
+#include "nvc/middle/PassManager.h"
+#include "nvc/ir/Verifier.h"
+#include "nvc/middle/Mem2Reg.h"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace nvc::middle {
+namespace {
+void requireVerified(const ir::Module& module, const std::string& phase) {
+  const auto diagnostics = ir::verify(module);
+  if (!diagnostics.empty())
+    throw std::invalid_argument(phase + ": " + diagnostics.front().message);
+}
+} // namespace
+
+const std::vector<std::string_view>& PassManager::retainedNames() {
+  static const std::vector<std::string_view> names{
+      "basic-aa", "basiccg", "domtree", "postdomtree", "loops", "scalar-evolution", "memdep", "da",
+      "mem2reg", "instcombine", "simplifycfg", "sccp", "ipsccp", "gvn", "dce", "adce", "dse",
+      "sroa", "licm", "loop-simplify", "loop-rotate", "indvars", "loop-unroll", "inline",
+      "function-attrs", "globalopt", "globaldce", "deadargelim", "tailcallelim", "reassociate",
+      "constmerge", "internalize", "strip-dead-prototypes", "strip-dead-debug-info", "verify", "instnamer"};
+  return names;
+}
+const std::vector<std::string_view>& PassManager::implementedNames() {
+  static const std::vector<std::string_view> names{"verify", "domtree", "mem2reg"};
+  return names;
+}
+void PassManager::add(std::string_view name) {
+  if (!name.empty() && name.front() == '-') name.remove_prefix(1);
+  const auto& implemented = implementedNames();
+  if (std::find(implemented.begin(), implemented.end(), name) == implemented.end()) {
+    const auto& retained = retainedNames();
+    const bool known = std::find(retained.begin(), retained.end(), name) != retained.end();
+    throw std::invalid_argument(std::string(known ? "retained pass is not implemented: " : "unknown pass: ") +
+                                std::string(name));
+  }
+  pipeline_.emplace_back(name);
+}
+PipelineResult PassManager::run(ir::Module& module) const {
+  requireVerified(module, "invalid pipeline input");
+  FunctionAnalysisManager analyses(module);
+  PipelineResult result;
+  for (const auto& name : pipeline_) {
+    PassExecution execution;
+    execution.name = name;
+    if (name == "verify") {
+      requireVerified(module, "verify");
+    } else if (name == "domtree") {
+      for (const auto& function : module.functions())
+        if (!function->isDeclaration()) analyses.dominatorTree(*function);
+    } else if (name == "mem2reg") {
+      for (const auto& function : module.functions()) {
+        const auto transformed = promoteMemoryToRegister(*function, analyses);
+        execution.changed |= transformed.changed();
+        execution.promoted_allocas += transformed.promoted_allocas;
+        execution.inserted_phis += transformed.inserted_phis;
+        analyses.invalidate(*function, true);
+      }
+    }
+    requireVerified(module, "invalid output after " + name);
+    result.changed |= execution.changed;
+    result.executions.push_back(std::move(execution));
+  }
+  return result;
+}
+
+} // namespace nvc::middle
