@@ -51,6 +51,7 @@ private:
   std::map<std::uint32_t, Loop> loops_;
   Function* string_compare_ = nullptr;
   Value* roots_ = nullptr;
+  bool ctor_preamble_ = false;
   bool managed_needed_ = false;
   bool async_ = false, generator_ = false;
   Value* frame_ = nullptr;
@@ -125,7 +126,8 @@ private:
   void validateNode(const ast::NodeHeader& node);
   const Type& type(ast::TypeId id);
   bool builtin(ast::TypeId id, ast::BuiltinKind kind);
-  bool sameType(ast::TypeId a, ast::TypeId b) { return &type(a) == &type(b); }
+  bool sameType(ast::TypeId a, ast::TypeId b);
+  bool parameterType(ast::TypeId argument, ast::TypeId parameter);
   const Type& stringType() { return context().structureType({&context().pointerType(), &context().intType(64)}); }
   ConstantInt& integer(unsigned width, std::int64_t value) { return context().integer(context().intType(width), static_cast<std::uint64_t>(value)); }
   ConstantFloat& floating(double value) { std::uint64_t bits; std::memcpy(&bits, &value, sizeof(bits)); return context().floating(bits); }
@@ -422,7 +424,7 @@ void Lowerer::declareFunctions() {
   for (std::uint32_t i = 1; i <= unit_.declarations.size(); ++i) {
     const auto& d = unit_.declarations[i-1]; current_ = &d.node;
     const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); if (!f || f->builtin != ast::BuiltinOperation::None) continue;
-    const bool define = primary_.count(d.module.value) && f->body.has_value();
+    const bool define = primary_.count(d.module.value) && (f->body.has_value() || (f->is_constructor && d.node.origin == ast::SourceOrigin::Synthesized));
 
     std::vector<const Type*> parameters;
     if (f->self_parameter) parameters.push_back(&context().pointerType());
@@ -478,7 +480,30 @@ void Lowerer::lowerFunction(ast::DeclId id) {
       else builder().store(function_->argument(i + (f.self_parameter ? 1 : 0)), address);
     }
   }
-  (void)emit(*f.body);
+  ctor_preamble_ = false;
+  if (roots_) for (auto p : f.parameters) {
+    const auto& t = type(variable(p).type);
+    if (t.kind() == TypeKind::Pointer || t.isAggregate()) {
+      const auto kind = t.kind() == TypeKind::Pointer ? 1 : &t == &arrayType() ? 3 : 2;
+      (void)rt("root_slot", context().voidType(), {roots_, slots_.at(p.value), &integer(32, kind)});
+    }
+  }
+  if (f.body) (void)emit(*f.body);
+  else if (f.is_constructor && declaration(id).owner_class) {
+    auto owner = *declaration(id).owner_class;
+    const auto& c = std::get<ast::ClassDecl>(declaration(owner).payload);
+    if (c.base) {
+      std::optional<ast::DeclId> base_constructor;
+      for (auto member : std::get<ast::ClassDecl>(declaration(c.base->declaration).payload).members) {
+        if (const auto* candidate = std::get_if<ast::FunctionDecl>(&declaration(member).payload); candidate && candidate->is_constructor && candidate->parameters.empty()) {
+          if (base_constructor) fail("lowering_invalid_ast", "ambiguous implicit base constructor"); base_constructor = member;
+        }
+      }
+      if (!base_constructor || !f.self_parameter) fail("lowering_invalid_ast", "implicit base constructor unavailable");
+      auto& self = builder().load(context().pointerType(), *slots_.at(f.self_parameter->value)); builder().call(*functions_.at(base_constructor->value), {&self});
+    }
+    initializeFields(owner);
+  } else fail("lowering_invalid_ast", "definition lacks a body");
   if (!block_->terminated()) {
     if (!function_->returnType().isVoid()) fail("lowering_invalid_ast", "non-void function has a reachable fallthrough");
     rootsLeave(); builder().retVoid();
@@ -795,9 +820,31 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
 }
 
 Value* Lowerer::lowerBlock(const ast::BlockExpr& block) {
-  for (auto id : block.statements) { if (block_->terminated()) break; emit(id); }
-  if (block_->terminated() || !block.tail) return nullptr;
-  return emit(*block.tail);
+  const auto depth = scope_stack_.size();
+  if (async_) {
+    auto& task = readAt(*frame_, 8, context().pointerType());
+    auto& scope = rt("scope_enter", context().pointerType(), {&task});
+    scope_handles_[block.scope.value] = &scope; scope_stack_.push_back({block.scope.value, &scope});
+  }
+  std::size_t begin = 0;
+  const auto& f = function({function_id_});
+  if (f.is_constructor && !ctor_preamble_) {
+    ctor_preamble_ = true;
+    const auto& d = declaration({function_id_}); if (!d.owner_class) fail("lowering_invalid_ast", "constructor has no owner class");
+    const auto& c = std::get<ast::ClassDecl>(declaration(*d.owner_class).payload);
+    if (c.base) {
+      if (block.statements.empty()) fail("lowering_invalid_ast", "derived constructor missing initial super call");
+      const auto* statement_node = std::get_if<ast::ExprStmt>(&statement(block.statements.front()).payload);
+      const auto* call = statement_node ? std::get_if<ast::CallExpr>(&expression(statement_node->expression).payload) : nullptr;
+      if (!call || call->dispatch != ast::DispatchKind::Super || !function(call->callee).is_constructor || !declaration(call->callee).owner_class || declaration(call->callee).owner_class->value != c.base->declaration.value) fail("lowering_invalid_ast", "derived constructor must start with its direct base constructor");
+      emit(block.statements.front()); begin = 1;
+    }
+    if (!block_->terminated()) initializeFields(*d.owner_class);
+  }
+  for (std::size_t i = begin; i < block.statements.size(); ++i) { if (block_->terminated()) break; emit(block.statements[i]); }
+  Value* tail = !block_->terminated() && block.tail ? emit(*block.tail) : nullptr;
+  if (!block_->terminated()) exitScopes(depth);
+  scope_stack_.resize(depth); return tail;
 }
 Value* Lowerer::lowerIf(const ast::IfExpr& n, const ast::ExprInfo& info) {
   if (!builtin(expression(n.condition).info.type, ast::BuiltinKind::Bool)) fail("lowering_invalid_ast", "if condition must be bool");
@@ -896,32 +943,57 @@ Value* Lowerer::lowerCall(const ast::CallExpr& n) {
     if (n.dispatch != ast::DispatchKind::Builtin) fail("lowering_invalid_ast", "builtin dispatch kind missing");
     return lowerBuiltin(n);
   }
-  if (n.dispatch != ast::DispatchKind::Direct || n.receiver || n.task_owner) fail("lowering_runtime_abi", "virtual/async call requires a selected object/task runtime protocol");
-  if (n.arguments.size() != f.parameters.size()) fail("lowering_invalid_ast", "call argument count mismatch");
+  const bool deferred = f.execution != ast::ExecutionKind::Sync;
+  if (deferred && (!async_ || !n.task_owner)) fail("lowering_invalid_ast", "async call requires async caller and lexical task owner");
+  if (n.arguments.size() != f.parameters.size() || bool(n.receiver) != bool(f.self_parameter)) fail("lowering_invalid_ast", "call receiver/argument count mismatch");
   auto target = functions_.find(n.callee.value); if (target == functions_.end()) fail("lowering_invalid_ast", "callee has no declaration");
   std::vector<Value*> arguments;
+  Value* receiver = nullptr;
+  if (n.receiver) { receiver = &objectValue(*n.receiver); arguments.push_back(receiver); }
   for (std::size_t i = 0; i < n.arguments.size(); ++i) {
     const auto& argument = n.arguments[i]; const auto& parameter = variable(f.parameters[i]);
     const auto& input = expression(argument.expression);
-    if (argument.binding != parameter.binding || !sameType(input.info.type, parameter.type)) fail("lowering_invalid_ast", "call binding/type mismatch");
-    if (parameter.binding == ast::BindingMode::Value ? input.info.category != ast::Category::Value : input.info.category != ast::Category::Borrow)
-      fail("lowering_invalid_ast", "call argument category mismatch");
+    if (argument.binding != parameter.binding || !parameterType(input.info.type, parameter.type)) fail("lowering_invalid_ast", "call binding/type mismatch");
+    if (parameter.binding == ast::BindingMode::Value ? input.info.category != ast::Category::Value : input.info.category != ast::Category::Borrow) fail("lowering_invalid_ast", "call argument category mismatch");
     auto* value = emit(argument.expression); if (block_->terminated()) return nullptr;
-    if (parameter.binding == ast::BindingMode::Value && f.linkage == ast::Linkage::ImportedNative && builtin(parameter.type, ast::BuiltinKind::String)) {
-      auto& descriptor = slot(stringType()); builder().store(requireValue(value), descriptor); value = &descriptor;
+    if (parameter.binding == ast::BindingMode::Value && f.linkage == ast::Linkage::ImportedNative &&
+        (builtin(parameter.type, ast::BuiltinKind::String) || type(parameter.type).isAggregate())) {
+      auto& descriptor = slot(type(parameter.type)); builder().store(requireValue(value), descriptor); value = &descriptor;
     }
     arguments.push_back(&requireValue(value));
   }
-  auto& call = mark(builder().call(*target->second, arguments)); return call.type().isVoid() ? nullptr : &call;
+  Instruction* call = nullptr;
+  if (n.dispatch == ast::DispatchKind::Virtual) {
+    if (!n.receiver || !receiver || !declaration(n.callee).owner_class) fail("lowering_invalid_ast", "virtual call has no receiver/class");
+    const auto* receiver_type = std::get_if<ast::ClassType>(&semanticType(expression(*n.receiver).info.type));
+    if (!receiver_type) fail("lowering_invalid_ast", "virtual receiver is not a class");
+    auto& layout = classLayout(receiver_type->declaration);
+    auto method = std::find(layout.methods.begin(), layout.methods.end(), n.callee.value);
+    if (method == layout.methods.end()) fail("lowering_invalid_ast", "method absent from static receiver vtable");
+    auto& table = readAt(*receiver, 0, context().pointerType()); auto& address = readAt(table, static_cast<std::size_t>(method-layout.methods.begin())*8, context().pointerType());
+    std::vector<const Type*> parameters; for (const auto& a : target->second->arguments()) parameters.push_back(&a->type());
+    call = &mark(builder().indirectCall(address, target->second->returnType(), parameters, arguments));
+  } else {
+    if (n.dispatch != ast::DispatchKind::Direct && n.dispatch != ast::DispatchKind::Super) fail("lowering_invalid_ast", "invalid call dispatch kind");
+    call = &mark(builder().call(*target->second, arguments));
+  }
+  if (deferred) {
+    auto scope = scope_handles_.find(n.task_owner->value);
+    if (scope == scope_handles_.end() || scope_stack_.empty() || scope_stack_.back().id != n.task_owner->value) fail("lowering_invalid_ast", "task owner is not the nearest active lexical block");
+    (void)rt("scope_register", context().voidType(), {scope->second, call, &integer(32, f.execution == ast::ExecutionKind::Generator)});
+    if (f.execution == ast::ExecutionKind::Async) (void)rt("task_start", context().voidType(), {call});
+  }
+  return call->type().isVoid() ? nullptr : call;
 }
+
 void Lowerer::lowerWhile(ast::StmtId id, const ast::WhileStmt& n) {
   if (!builtin(expression(n.condition).info.type, ast::BuiltinKind::Bool) || !std::holds_alternative<ast::BlockExpr>(expression(n.body).payload)) fail("lowering_invalid_ast", "invalid while condition/body");
   auto& test = function_->addBlock(); auto& body = function_->addBlock(); auto& exit = function_->addBlock();
   builder().branch(test); block_ = &test; auto* condition = emit(n.condition);
   if (!block_->terminated()) builder().conditionalBranch(requireValue(condition), body, exit);
-  loops_[id.value] = {&exit, &test}; block_ = &body; (void)emit(n.body);
+  loops_[id.value] = {&exit, &test}; loop_depths_[id.value] = scope_stack_.size(); block_ = &body; (void)emit(n.body);
   if (!block_->terminated()) builder().branch(test);
-  loops_.erase(id.value); block_ = &exit;
+  loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
 void Lowerer::lowerRange(ast::StmtId id, const ast::ForRangeStmt& n) {
   // The AST contract explicitly leaves terminal internal-advance semantics open.
@@ -964,9 +1036,9 @@ void Lowerer::lowerEach(ast::StmtId id, const ast::ForEachStmt& n) {
   builder().branch(test); block_ = &test;
   auto& i = builder().load(context().intType(64), index); auto& in_bounds = builder().compare(Predicate::ULT, i, length); builder().conditionalBranch(in_bounds, body, exit);
   block_ = &body; auto& address = builder().pointerOffset(pointer, context().intType(8), i); auto& byte = builder().load(context().intType(8), address); builder().store(byte, element);
-  loops_[id.value] = {&exit, &advance}; (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
+  loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size(); (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
   block_ = &advance; auto& next = builder().add(i, integer(64, 1)); builder().store(next, index); builder().branch(test);
-  loops_.erase(id.value); block_ = &exit;
+  loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
 void Lowerer::emit(ast::StmtId id) {
   const auto& s = statement(id); auto* previous = current_; current_ = &s.node;
@@ -980,6 +1052,13 @@ void Lowerer::emit(ast::StmtId id) {
     [&](const ast::ReturnStmt& n) {
       if (n.function.value != function_id_) fail("lowering_invalid_ast", "return targets another function");
       auto* value = n.value ? emit(*n.value) : nullptr; if (block_->terminated()) return;
+      if (async_) {
+        const auto& f = function({function_id_});
+        if (generator_ && value) fail("lowering_invalid_ast", "generator return cannot carry a value");
+        if (!generator_ && !type(f.result.type).isVoid() && (!n.value || !sameType(f.result.type, expression(*n.value).info.type))) fail("lowering_invalid_ast", "async return type mismatch");
+        finishTask(value); return;
+      }
+      exitScopes(0); rootsLeave();
       if (function_->returnType().isVoid()) {
         if (value) fail("lowering_invalid_ast", "void return carries a value");
         mark(builder().retVoid());
@@ -990,9 +1069,18 @@ void Lowerer::emit(ast::StmtId id) {
         mark(builder().ret(requireValue(value)));
       }
     },
-    [&](const ast::BreakStmt& n) { auto loop = loops_.find(n.loop.value); if (loop == loops_.end()) fail("lowering_invalid_ast", "break target is not an enclosing loop"); mark(builder().branch(*loop->second.exit)); },
-    [&](const ast::ContinueStmt& n) { auto loop = loops_.find(n.loop.value); if (loop == loops_.end()) fail("lowering_invalid_ast", "continue target is not an enclosing loop"); mark(builder().branch(*loop->second.next)); },
-    [&](const ast::YieldStmt&) { fail("lowering_runtime_abi", "yield needs generator resume/abandonment ABI"); }
+    [&](const ast::BreakStmt& n) { auto loop = loops_.find(n.loop.value); if (loop == loops_.end()) fail("lowering_invalid_ast", "break target is not an enclosing loop"); exitScopes(loop_depths_.at(n.loop.value));
+      if (auto stream = loop_streams_.find(n.loop.value); stream != loop_streams_.end()) { auto& ready = rt("stream_abandon", context().intType(1), {stream->second, frame_}); suspendOn(ready); }
+      mark(builder().branch(*loop->second.exit)); },
+    [&](const ast::ContinueStmt& n) { auto loop = loops_.find(n.loop.value); if (loop == loops_.end()) fail("lowering_invalid_ast", "continue target is not an enclosing loop"); exitScopes(loop_depths_.at(n.loop.value)); mark(builder().branch(*loop->second.next)); },
+    [&](const ast::YieldStmt& n) {
+      if (!async_ || !generator_ || n.function.value != function_id_ || !sameType(function({function_id_}).result.type, expression(n.value).info.type)) fail("lowering_invalid_ast", "invalid generator yield");
+      auto* value = emit(n.value); if (block_->terminated()) return;
+      writeAt(*frame_, result_offset_, requireValue(value));
+      auto& next = function_->addBlock(); const auto state = static_cast<unsigned>(states_.size()+1); states_.push_back({state, &next});
+      writeAt(*frame_, 0, integer(32, state)); auto& task = readAt(*frame_, 8, context().pointerType());
+      (void)rt("stream_publish", context().voidType(), {&task}); builder().retVoid(); block_ = &next;
+    }
   }, s.payload);
   active_stmt_.erase(id.value); current_ = previous;
 }

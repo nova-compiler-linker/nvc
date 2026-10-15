@@ -72,3 +72,4 @@ lowering_capability=unsupported lowering operation: %0
 lowering_capacity=lowering capacity exceeded: %0
 lowering_invalid_ir=lowering produced invalid IR: %0
 nova_integer_overflow=%0
+nova_zero_step=%0

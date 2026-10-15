@@ -190,3 +190,29 @@ Value* Lowerer::arrayIndex(const ast::IndexExpr& n) {
   auto& bytes = builder().mul(*linear, integer(64, static_cast<std::int64_t>(valueSize(*element))));
   return &mark(builder().pointerOffset(data, context().intType(8), bytes));
 }
+
+bool Lowerer::sameType(ast::TypeId a, ast::TypeId b) {
+  if (a.value == b.value) { semanticType(a); return true; }
+  const auto& left = semanticType(a); const auto& right = semanticType(b);
+  if (left.index() != right.index()) return false;
+  if (auto* l = std::get_if<ast::BuiltinType>(&left)) return l->kind == std::get<ast::BuiltinType>(right).kind;
+  if (auto* l = std::get_if<ast::ClassType>(&left)) return l->declaration.value == std::get<ast::ClassType>(right).declaration.value;
+  if (auto* l = std::get_if<ast::FixedArrayType>(&left)) {
+    const auto& r = std::get<ast::FixedArrayType>(right);
+    return l->dimensions == r.dimensions && l->element.value == r.element.value;
+  }
+  if (auto* l = std::get_if<ast::ArrayParameterType>(&left)) {
+    const auto& r = std::get<ast::ArrayParameterType>(right);
+    return (!l->element && !r.element) || (l->element && r.element && l->element->value == r.element->value);
+  }
+  if (auto* l = std::get_if<ast::TaskType>(&left)) { const auto& r = std::get<ast::TaskType>(right); return l->function.value == r.function.value && l->result.value == r.result.value; }
+  const auto& l = std::get<ast::StreamType>(left); const auto& r = std::get<ast::StreamType>(right);
+  return l.function.value == r.function.value && l.element.value == r.element.value;
+}
+bool Lowerer::parameterType(ast::TypeId argument, ast::TypeId parameter) {
+  if (sameType(argument, parameter)) return true;
+  const auto* erased = std::get_if<ast::ArrayParameterType>(&semanticType(parameter)); if (!erased) return false;
+  if (const auto* fixed = std::get_if<ast::FixedArrayType>(&semanticType(argument))) return !erased->element || sameType(*erased->element, fixed->element);
+  if (const auto* actual = std::get_if<ast::ArrayParameterType>(&semanticType(argument))) return !erased->element || (actual->element && sameType(*erased->element, *actual->element));
+  return false;
+}

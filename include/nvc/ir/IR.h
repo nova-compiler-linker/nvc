@@ -76,7 +76,6 @@ protected:
 
 private:
   friend class Use;
-class DataConstant;
   void addUse(Use& use);
   void removeUse(Use& use) noexcept;
   const Type& type_;
@@ -316,7 +315,7 @@ public:
 private:
   friend class Module;
   friend class Use;
-class DataConstant;
+  friend class Builder;
   friend class BasicBlock;
   friend class Instruction;
   friend class Value;

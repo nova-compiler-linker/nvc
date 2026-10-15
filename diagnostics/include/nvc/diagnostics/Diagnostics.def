@@ -26,3 +26,4 @@ NVC_DIAGNOSTIC(lowering_capability, Error, "lowering", "", "unsupported lowering
 NVC_DIAGNOSTIC(lowering_capacity, Error, "lowering", "", "lowering capacity exceeded: %0")
 NVC_DIAGNOSTIC(lowering_invalid_ir, Error, "lowering", "", "lowering produced invalid IR: %0")
 NVC_DIAGNOSTIC(nova_integer_overflow, Error, "nova-runtime-check", "", "%0")
+NVC_DIAGNOSTIC(nova_zero_step, Error, "nova-runtime-check", "", "%0")
