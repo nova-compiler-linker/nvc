@@ -34,13 +34,7 @@ void Value::removeUse(Use& use) noexcept {
 void Value::replaceAllUsesWith(Value& replacement) {
   require(&type() == &replacement.type(), "replacement must have the same IR type");
   if (&replacement == this) return;
-  while (!uses_.empty()) uses_.back()->user().setOperand(
-      [&]() {
-        auto& user = uses_.back()->user();
-        for (std::size_t i = 0; i < user.operandCount(); ++i)
-          if (&user.operandUse(i) == uses_.back()) return i;
-        throw std::logic_error("use is not an operand of its user");
-      }(), replacement);
+  while (!uses_.empty()) uses_.back()->set(&replacement);
 }
 
 Use::Use(Instruction& user, Value& value) : user_(user) { set(&value); }

@@ -70,6 +70,7 @@ public:
 
 private:
   friend class Instruction;
+  friend class Value;
   Use(Instruction& user, Value& value);
   void set(Value* value);
   Instruction& user_;
