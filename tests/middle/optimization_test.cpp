@@ -673,10 +673,10 @@ void callGraphRecursionAndEscapes() {
 }
 void functionAttributesEffectsAndInvalidation() {
   Fixture f;
-  auto& pure = f.module.addFunction("pure", f.i32, {});
-  auto& caller = f.module.addFunction("caller", f.i32, {});
-  auto& reader = f.module.addFunction("reader", f.i32, {&f.context.pointerType()});
-  auto& writer = f.module.addFunction("writer", f.context.voidType(), {&f.context.pointerType()});
+  auto& pure = f.module.addFunction("pure", f.i32, {}, false, Linkage::Internal);
+  auto& caller = f.module.addFunction("caller", f.i32, {}, false, Linkage::Internal);
+  auto& reader = f.module.addFunction("reader", f.i32, {&f.context.pointerType()}, false, Linkage::Internal);
+  auto& writer = f.module.addFunction("writer", f.context.voidType(), {&f.context.pointerType()}, false, Linkage::Internal);
   auto& recursive = f.module.addFunction("recursive", f.i32, {}, false, Linkage::Internal);
   Builder b(pure.addBlock()); b.ret(f.number(42));
   b.setInsertPoint(caller.addBlock()); b.ret(b.call(pure, {}));
@@ -692,6 +692,28 @@ void functionAttributesEffectsAndInvalidation() {
   store.setOperand(0, f.number(9));
   CHECK(caller.attributes().memory == MemoryEffects::Unknown && !caller.attributes().no_recurse);
   CHECK(run(f.module, "function-attrs").changed);
+}
+void ipsccpConstantsAndObservableCalls() {
+  Fixture f;
+  auto& effect = f.module.addFunction("effect", f.context.voidType(), {}, true);
+  auto& callee = f.module.addFunction("constant", f.i32, {&f.i32}, false, Linkage::Internal);
+  auto& caller = f.module.addFunction("entry", f.i32, {});
+  Builder b(callee.addBlock()); b.call(effect, {}); b.ret(b.add(callee.argument(0), f.number(2)));
+  b.setInsertPoint(caller.addBlock()); auto& call = b.call(callee, {&f.number(40)}); b.ret(b.add(call, f.number(1)));
+  CHECK(run(f.module, "ipsccp").changed);
+  CHECK(callee.argument(0).uses().empty());
+  CHECK(caller.blocks()[0]->instructions().back()->operand(0).kind() == ValueKind::ConstantInt);
+  CHECK(static_cast<ConstantInt&>(caller.blocks()[0]->instructions().back()->operand(0)).bits() == 43);
+  CHECK(count(caller, Opcode::Call) == 1 && count(callee, Opcode::Call) == 1);
+  CHECK(!run(f.module, "ipsccp").changed);
+}
+void ipsccpPreservesPublicParameters() {
+  Fixture f;
+  auto& public_fn = f.module.addFunction("public", f.i32, {&f.i32});
+  auto& caller = f.module.addFunction("entry", f.i32, {});
+  Builder b(public_fn.addBlock()); b.ret(public_fn.argument(0));
+  b.setInsertPoint(caller.addBlock()); b.ret(b.call(public_fn, {&f.number(7)}));
+  CHECK(!run(f.module, "ipsccp").changed && !public_fn.argument(0).uses().empty());
 }
 } // namespace
 
@@ -730,7 +752,9 @@ int main() {
       {"gvn dominance store forwarding and call barrier", gvnDominanceAndMemoryBarriers},
       {"reassociate modular add and multiply trees", reassociateModularTrees},
       {"basiccg recursion address exposure and invalidation", callGraphRecursionAndEscapes},
-      {"function-attrs effects and module invalidation", functionAttributesEffectsAndInvalidation}};
+      {"function-attrs effects and module invalidation", functionAttributesEffectsAndInvalidation},
+      {"ipsccp arguments returns and observable calls", ipsccpConstantsAndObservableCalls},
+      {"ipsccp public parameters remain unknown", ipsccpPreservesPublicParameters}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
