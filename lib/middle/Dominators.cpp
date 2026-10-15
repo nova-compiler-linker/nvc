@@ -156,6 +156,14 @@ void FunctionAnalysisManager::invalidate(Function& function, bool preserves_cfg)
   if (&function.module() != &module_)
     throw std::invalid_argument("analysis manager cannot invalidate another module");
   if (!preserves_cfg) dominators_.erase(&function);
+  aliases_.erase(&function);
+}
+std::shared_ptr<const BasicAliasAnalysis> FunctionAnalysisManager::basicAliasAnalysis(Function& function) {
+  if (&function.module() != &module_)
+    throw std::invalid_argument("analysis manager cannot analyze another module");
+  auto& cached = aliases_[&function];
+  if (!cached || !cached->fresh()) cached = std::make_shared<BasicAliasAnalysis>(function);
+  return cached;
 }
 std::size_t FunctionAnalysisManager::dominatorBuildCount(const Function& function) const {
   auto found = build_counts_.find(&function);

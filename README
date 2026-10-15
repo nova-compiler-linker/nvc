@@ -19,7 +19,7 @@ verify 在各阶段持续执行。上述是实施顺序，不是最终优化执�
 
 当前已实现底层 IR 的类型、整数常量、使用关系、函数、基本块、phi、分支、直接调用、标量 alloca/load/store、基础校验和确定性文本输出。支持的整数宽度为 1–64 位；double/ptr 支持签名、值传递与标量存取，不含浮点运算。直接访问标量 alloca 时要求存取类型一致，尚不支持类型重解释、聚合、GEP 或原子操作。
 
-Pass 管线已注册 verify、domtree、mem2reg；其余 33 项明确拒绝执行。提供独立支配树、支配边界、分析缓存和 CFG 变更失效机制。管线在运行前及每个 Pass 后校验 IR。
+Pass 管线已注册 verify、domtree、mem2reg、dce、adce、globaldce、strip-dead-prototypes；其余 29 项明确拒绝执行。死代码阶段 4 项均已分别完成 Debug 编译和测试。提供独立支配树、支配边界、分析缓存和 CFG 变更失效机制。管线在运行前及每个 Pass 后校验 IR。
 
 mem2reg 将入口块中不逃逸、非 volatile、读取前必有写入的标量栈槽提升为 SSA，支持分支、循环和重复 CFG 边；按活跃性插入 phi。不能安全提升的槽保留，不补零或 undef，包括未初始化读取、不可达使用，以及需要从不可达前驱补齐 phi 的情况。具体范围与验收记录见 docs/middle-end/passes.md。
 

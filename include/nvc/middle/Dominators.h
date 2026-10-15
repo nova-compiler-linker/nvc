@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nvc/ir/IR.h"
+#include "nvc/middle/MemoryAnalysis.h"
 
 #include <map>
 #include <memory>
@@ -40,13 +41,15 @@ class FunctionAnalysisManager final {
 public:
   explicit FunctionAnalysisManager(ir::Module& module) : module_(module) {}
   std::shared_ptr<const DominatorTree> dominatorTree(ir::Function& function);
+  std::shared_ptr<const BasicAliasAnalysis> basicAliasAnalysis(ir::Function& function);
   void invalidate(ir::Function& function, bool preserves_cfg);
-  void clear() { dominators_.clear(); build_counts_.clear(); }
+  void clear() { dominators_.clear(); aliases_.clear(); build_counts_.clear(); }
   std::size_t dominatorBuildCount(const ir::Function& function) const;
 
 private:
   ir::Module& module_;
   std::map<const ir::Function*, std::shared_ptr<const DominatorTree>> dominators_;
+  std::map<const ir::Function*, std::shared_ptr<const BasicAliasAnalysis>> aliases_;
   std::map<const ir::Function*, std::size_t> build_counts_;
 };
 

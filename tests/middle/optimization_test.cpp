@@ -1,6 +1,7 @@
 #include "Interpreter.h"
 #include "nvc/ir/Printer.h"
 #include "nvc/middle/PassManager.h"
+#include "nvc/middle/Dominators.h"
 
 #include <functional>
 #include <iostream>
@@ -151,6 +152,38 @@ void stripUnusedPrototypes() {
   CHECK(f.module.functions().size() == 2);
   CHECK(!run(f.module, "strip-dead-prototypes").changed);
 }
+void aliasFactsAndInvalidation() {
+  Fixture f;
+  auto& fn = f.module.addFunction("aliases", f.i32, {&f.context.pointerType(), &f.context.pointerType()});
+  Builder b(fn.addBlock());
+  auto& a = b.allocate(f.i32); auto& c = b.allocate(f.i32);
+  auto& store = b.store(f.number(1), a); b.store(f.number(2), c);
+  b.ret(b.load(f.i32, a));
+  FunctionAnalysisManager analyses(f.module);
+  const auto first = analyses.basicAliasAnalysis(fn);
+  CHECK(first->alias(a, a) == AliasResult::MustAlias);
+  CHECK(first->alias(a, c) == AliasResult::NoAlias);
+  CHECK(first->alias(a, fn.argument(0)) == AliasResult::NoAlias);
+  CHECK(first->alias(fn.argument(0), fn.argument(1)) == AliasResult::MayAlias);
+  CHECK(first == analyses.basicAliasAnalysis(fn));
+  store.setOperand(0, f.number(3));
+  CHECK(!first->fresh());
+  bool rejected = false;
+  try { first->alias(a, c); } catch (const std::logic_error&) { rejected = true; }
+  CHECK(rejected);
+  CHECK(first != analyses.basicAliasAnalysis(fn));
+  CHECK(!run(f.module, "basic-aa").changed);
+}
+void aliasEscapeIsConservative() {
+  Fixture f;
+  auto& external = f.module.addFunction("capture", f.context.voidType(), {&f.context.pointerType()}, true);
+  auto& fn = f.module.addFunction("capture_test", f.i32, {&f.context.pointerType()});
+  Builder b(fn.addBlock()); auto& slot = b.allocate(f.i32);
+  b.call(external, {&slot}); b.ret(f.number(0));
+  BasicAliasAnalysis analysis(fn);
+  CHECK(!analysis.isLocalNonEscaping(slot));
+  CHECK(analysis.alias(slot, fn.argument(0)) == AliasResult::MayAlias);
+}
 } // namespace
 
 int main() {
@@ -162,7 +195,9 @@ int main() {
       {"closed erase set keeps live users", eraseClosedSetRejectsLiveUsers},
       {"globaldce visibility and recursion", globalDceVisibilityAndRecursion},
       {"globaldce function address exposure", globalDceEscapedAddress},
-      {"unused external prototypes", stripUnusedPrototypes}};
+      {"unused external prototypes", stripUnusedPrototypes},
+      {"basic-aa facts and invalidation", aliasFactsAndInvalidation},
+      {"basic-aa escaped address", aliasEscapeIsConservative}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
