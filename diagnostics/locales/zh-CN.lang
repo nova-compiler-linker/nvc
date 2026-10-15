@@ -74,3 +74,6 @@ lowering_invalid_ir=lowering 生成了无效的 IR：%0
 nova_integer_overflow=%0
 nova_zero_step=%0
 nova_conversion=%0
+NOVA-R-INT-OVERFLOW=%0
+NOVA-R-ZERO-STEP=%0
+NOVA-R-CONVERSION=%0

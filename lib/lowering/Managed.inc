@@ -237,3 +237,21 @@ void Lowerer::initializeRootSlot(Value& address, const Type& type) {
   }
   if (roots_ && !async_) (void)rt("root_slot", context().voidType(), {roots_, &address, &integer(32, type.kind() == TypeKind::Pointer ? 1 : &type == &arrayType() ? 3 : 2)});
 }
+void Lowerer::entrypoint() {
+  std::optional<ast::DeclId> main;
+  for(std::uint32_t i=1;i<=unit_.declarations.size();++i) {
+    const auto& d=unit_.declarations[i-1]; const auto* f=std::get_if<ast::FunctionDecl>(&d.payload);
+    if(!f || !primary_.count(d.module.value) || d.owner_class || d.name!="main")continue;
+    if(main)fail("lowering_invalid_ast","executable must have exactly one Nova main");
+    if(!f->parameters.empty()||!builtin(f->result.type,ast::BuiltinKind::Int)||f->result.mode!=ast::ResultMode::Value||f->execution==ast::ExecutionKind::Generator)fail("lowering_invalid_ast","main must have no parameters and return int");
+    main=ast::DeclId{i};
+  }
+  if(!main)fail("lowering_invalid_ast","executable has no Nova main");
+  auto* target=functions_.at(main->value);
+  if(target->name()=="main")fail("lowering_invalid_ast","Nova main symbol collides with the C entry adapter");
+  auto& entry=module().addFunction("main",context().intType(32),{});function_=&entry;block_=&entry.addBlock();roots_=nullptr;
+  auto& value=builder().call(*target,{});Value* status=&value;
+  if(function(*main).execution==ast::ExecutionKind::Async) status=&rt("run_main",context().intType(32),{&value});
+  auto& exit=builder().binary(Opcode::And,*status,integer(32,255));builder().ret(exit);
+  output_.exports.push_back({main->value,"main","i32()"});function_=nullptr;block_=nullptr;
+}

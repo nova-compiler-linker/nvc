@@ -147,6 +147,7 @@ private:
   Value& compare(ast::BinaryOp op, Value& left, Value& right, ast::TypeId operand_type);
   Value& stringCompare(Value& left, Value& right);
   void declareFunctions();
+  void entrypoint();
   void lowerFunction(ast::DeclId id);
   std::string symbol(ast::DeclId id);
   std::string typeEncoding(ast::TypeId id);
@@ -180,7 +181,11 @@ diagnostics::Position Lowerer::position(const ast::NodeHeader* node) {
   auto diagnostic = DiagnosticBuilder(registry_.get(id), position(current_));
   diagnostic << detail;
   if (function_) diagnostic.context({"function", function_->name(), {}});
-  throw Rejected{diagnostic.build()};
+  auto value = diagnostic.build();
+  if (std::string(id)=="nova_integer_overflow") value.id="NOVA-R-INT-OVERFLOW";
+  if (std::string(id)=="nova_zero_step") value.id="NOVA-R-ZERO-STEP";
+  if (std::string(id)=="nova_conversion") value.id="NOVA-R-CONVERSION";
+  throw Rejected{std::move(value)};
 }
 void Lowerer::validateNode(const ast::NodeHeader& node) {
   current_ = &node;
@@ -240,7 +245,7 @@ Function& Lowerer::runtime(const std::string& name, const Type& result, const st
     return *function;
   }
   auto& function = module().addFunction(name, result, parameters, true);
-  output_.requirements.push_back({name, sig, contract}); return function;
+  (void)sig; output_.requirements.push_back({name, signature(function), contract}); return function;
 }
 void Lowerer::trap(const char* semantic_code, std::int32_t numeric_code) {
   const auto source = position(current_);
@@ -308,16 +313,43 @@ void Lowerer::validate() {
       parent = lookup(unit_.scopes, *parent, "parent scope").parent;
     }
   }
-  if (!unit_.pending_decisions.empty()) fail("lowering_pending", unit_.pending_decisions.front().spec_reference + ": " + unit_.pending_decisions.front().detail);
+  if (options_.runtime.version != "nova-runtime-v1" || options_.runtime.managed_prefix.empty()) fail("lowering_runtime_abi", "select nova-runtime-v1 and an explicit runtime symbol prefix");
+  for (const auto& issue : unit_.pending_decisions) {
+    const bool protocol = issue.issue == ast::OpenIssue::ArrayShapeProtocol || issue.issue == ast::OpenIssue::StringViewABI || issue.issue == ast::OpenIssue::ArrayLiteralStorage || issue.issue == ast::OpenIssue::AsyncBorrowLifetime || issue.issue == ast::OpenIssue::RuntimeBoundary;
+    if (issue.kind == ast::PendingDecisionKind::InterfaceDesign && protocol) continue;
+    if (issue.issue == ast::OpenIssue::RangeAdvanceOverflow && options_.wide_range_induction) continue;
+    fail("lowering_pending", issue.spec_reference + ": " + issue.detail);
+  }
+  for (const auto& t : unit_.types) std::visit(Visit{
+    [&](const ast::BuiltinType& n) { if (n.kind > ast::BuiltinKind::String) fail("lowering_invalid_ast", "unknown builtin type"); },
+    [&](const ast::ClassType& n) { if (!std::holds_alternative<ast::ClassDecl>(declaration(n.declaration).payload)) fail("lowering_invalid_ast", "class type must name class declaration"); },
+    [&](const ast::FixedArrayType& n) {
+      semanticType(n.element);
+      if (n.dimensions.empty() || builtin(n.element, ast::BuiltinKind::Void) || std::holds_alternative<ast::FixedArrayType>(semanticType(n.element)) || std::holds_alternative<ast::ArrayParameterType>(semanticType(n.element)) || std::holds_alternative<ast::TaskType>(semanticType(n.element)) || std::holds_alternative<ast::StreamType>(semanticType(n.element))) fail("lowering_invalid_ast", "invalid array element/shape type");
+      for (auto dimension : n.dimensions) if (!dimension) fail("lowering_invalid_ast", "array dimension must be positive");
+    },
+    [&](const ast::ArrayParameterType& n) { if(n.element) { semanticType(*n.element); if(builtin(*n.element,ast::BuiltinKind::Void)||std::holds_alternative<ast::FixedArrayType>(semanticType(*n.element))||std::holds_alternative<ast::ArrayParameterType>(semanticType(*n.element))) fail("lowering_invalid_ast","invalid erased-array element"); } },
+    [&](const ast::TaskType& n) { function(n.function); semanticType(n.result); },
+    [&](const ast::StreamType& n) { function(n.function); semanticType(n.element); if(builtin(n.element,ast::BuiltinKind::Void))fail("lowering_invalid_ast","void stream element"); }
+  }, t);
+  std::vector<std::vector<std::size_t>> evaluation(unit_.expressions.size()+unit_.statements.size());
   for (const auto& d : unit_.declarations) {
     validateNode(d.node);
     lookup(unit_.modules, d.module, "declaration module"); lookup(unit_.scopes, d.scope, "declaration scope");
     if (d.name.empty()) fail("lowering_invalid_ast", "empty declaration name");
     if (d.owner_class && !std::holds_alternative<ast::ClassDecl>(declaration(*d.owner_class).payload)) fail("lowering_invalid_ast", "owner_class is not a class");
     std::visit(Visit{
-      [&](const ast::VariableDecl& v) { semanticType(v.type); if (v.initializer) expression(*v.initializer); },
+      [&](const ast::VariableDecl& v) {
+        semanticType(v.type); if (v.initializer) expression(*v.initializer);
+        if (builtin(v.type, ast::BuiltinKind::Void)) fail("lowering_invalid_ast", "variable cannot have void type");
+        if ((std::holds_alternative<ast::TaskType>(semanticType(v.type)) || std::holds_alternative<ast::StreamType>(semanticType(v.type))) && v.storage != ast::Storage::Local) fail("lowering_invalid_ast", "task/stream handles can only be local variables");
+        if (std::holds_alternative<ast::ArrayParameterType>(semanticType(v.type)) && v.storage != ast::Storage::Parameter) fail("lowering_invalid_ast", "erased array type can only be a parameter");
+      },
       [&](const ast::FunctionDecl& f) {
-        semanticType(f.result.type); lookup(unit_.scopes, f.function_scope, "function scope");
+        semanticType(f.result.type);
+        if (std::holds_alternative<ast::TaskType>(semanticType(f.result.type)) || std::holds_alternative<ast::StreamType>(semanticType(f.result.type))) fail("lowering_invalid_ast", "task/stream cannot be an explicit function result type");
+        if (f.execution == ast::ExecutionKind::Generator && (!f.result_type_explicit || builtin(f.result.type, ast::BuiltinKind::Void))) fail("lowering_invalid_ast", "generator must have explicit non-void element type");
+        lookup(unit_.scopes, f.function_scope, "function scope");
         if (f.body && !std::holds_alternative<ast::BlockExpr>(expression(*f.body).payload)) fail("lowering_invalid_ast", "function body must be a block");
         std::set<std::uint32_t> parameters;
         for (auto p : f.parameters) {
@@ -334,7 +366,8 @@ void Lowerer::validate() {
   for (const auto& e : unit_.expressions) {
     validateNode(e.node); semanticType(e.info.type);
     if (e.info.borrow) lookup(unit_.borrows, *e.info.borrow, "borrow");
-    auto expr = [&](ast::ExprId id) { expression(id); };
+    const auto index = static_cast<std::size_t>(&e-unit_.expressions.data());
+    auto expr = [&](ast::ExprId id) { expression(id); evaluation[index].push_back(id.value-1); };
     std::visit(Visit{
       [&](const ast::DeclRefExpr& n) { declaration(n.declaration); },
       [&](const ast::ReadExpr& n) { expr(n.place); },
@@ -350,28 +383,53 @@ void Lowerer::validate() {
       [&](const ast::FieldExpr& n) { expr(n.object); variable(n.field); },
       [&](const ast::IndexExpr& n) { expr(n.object); if (n.indices.empty()) fail("lowering_invalid_ast", "empty index list"); for (auto i : n.indices) expr(i); },
       [&](const ast::StringSliceExpr& n) { expr(n.string); expr(n.begin); expr(n.end); },
-      [&](const ast::BlockExpr& n) { lookup(unit_.scopes, n.scope, "block scope"); for (auto id : n.statements) statement(id); if (n.tail) expr(*n.tail); },
+      [&](const ast::BlockExpr& n) { lookup(unit_.scopes, n.scope, "block scope"); for (auto id : n.statements) { statement(id); evaluation[index].push_back(unit_.expressions.size()+id.value-1); } if (n.tail) expr(*n.tail); },
       [&](const ast::IfExpr& n) { expr(n.condition); expr(n.then_block); if (n.else_branch) expr(*n.else_branch); },
       [&](const ast::MatchExpr& n) { expr(n.subject); for (const auto& arm : n.arms) { expr(arm.body); std::visit([&](const auto& p) { using T = std::decay_t<decltype(p)>; if constexpr(std::is_same_v<T, ast::ValuePattern>) expr(p.value); else expr(p.condition); }, arm.pattern); } if (n.else_block) expr(*n.else_block); },
       [&](const ast::AwaitExpr& n) { expr(n.task); },
       [&](const ast::ArrayLiteral& n) { for (auto id : n.elements) expr(id); },
+      [&](const ast::IntLiteral&) { if(!builtin(e.info.type,ast::BuiltinKind::Int))fail("lowering_invalid_ast","integer literal type mismatch"); },
+      [&](const ast::CharLiteral& n) { if(n.value>127||!builtin(e.info.type,ast::BuiltinKind::Char))fail("lowering_invalid_ast","invalid char literal"); },
+      [&](const ast::BoolLiteral&) { if(!builtin(e.info.type,ast::BuiltinKind::Bool))fail("lowering_invalid_ast","bool literal type mismatch"); },
+      [&](const ast::FloatLiteral&) { if(!builtin(e.info.type,ast::BuiltinKind::Float))fail("lowering_invalid_ast","float literal type mismatch"); },
+      [&](const ast::StringLiteral&) { if(!builtin(e.info.type,ast::BuiltinKind::String))fail("lowering_invalid_ast","string literal type mismatch"); },
       [&](const auto&) {}
     }, e.payload);
   }
   for (const auto& s : unit_.statements) {
     validateNode(s.node);
+    auto index = unit_.expressions.size()+static_cast<std::size_t>(&s-unit_.statements.data());
+    auto evaluated = [&](ast::ExprId id) { expression(id); evaluation[index].push_back(id.value-1); };
     std::visit(Visit{
-      [&](const ast::ExprStmt& n) { expression(n.expression); },
-      [&](const ast::DeclStmt& n) { declaration(n.declaration); },
-      [&](const ast::WhileStmt& n) { expression(n.condition); expression(n.body); },
-      [&](const ast::ForRangeStmt& n) { variable(n.variable); expression(n.start); expression(n.stop); expression(n.step); expression(n.body); lookup(unit_.scopes, n.iteration_scope, "iteration scope"); },
-      [&](const ast::ForEachStmt& n) { variable(n.variable); expression(n.iterable); expression(n.body); lookup(unit_.scopes, n.iteration_scope, "iteration scope"); },
-      [&](const ast::ReturnStmt& n) { function(n.function); if (n.value) expression(*n.value); },
+      [&](const ast::ExprStmt& n) { evaluated(n.expression); },
+      [&](const ast::DeclStmt& n) { declaration(n.declaration); if(const auto* v=std::get_if<ast::VariableDecl>(&declaration(n.declaration).payload);v&&v->initializer)evaluated(*v->initializer); },
+      [&](const ast::WhileStmt& n) { evaluated(n.condition); evaluated(n.body); },
+      [&](const ast::ForRangeStmt& n) { variable(n.variable); evaluated(n.start); evaluated(n.stop); evaluated(n.step); evaluated(n.body); lookup(unit_.scopes, n.iteration_scope, "iteration scope"); },
+      [&](const ast::ForEachStmt& n) { variable(n.variable); evaluated(n.iterable); evaluated(n.body); lookup(unit_.scopes, n.iteration_scope, "iteration scope"); },
+      [&](const ast::ReturnStmt& n) { function(n.function); if (n.value) evaluated(*n.value); },
       [&](const ast::BreakStmt& n) { statement(n.loop); },
       [&](const ast::ContinueStmt& n) { statement(n.loop); },
-      [&](const ast::YieldStmt& n) { function(n.function); expression(n.value); }
+      [&](const ast::YieldStmt& n) { function(n.function); evaluated(n.value); }
     }, s.payload);
   }
+  auto acyclic = [&](const std::vector<std::vector<std::size_t>>& graph, const char* message) {
+    std::vector<unsigned char> color(graph.size());
+    for (std::size_t root=0;root<graph.size();++root) {
+      if(color[root])continue;
+      std::vector<std::pair<std::size_t,std::size_t>> stack{{root,0}};color[root]=1;
+      while(!stack.empty()) {
+        auto& frame=stack.back();
+        if(frame.second==graph[frame.first].size()){color[frame.first]=2;stack.pop_back();continue;}
+        auto next=graph[frame.first][frame.second++];
+        if(color[next]==1)fail("lowering_invalid_ast",message);
+        if(!color[next]){color[next]=1;stack.push_back({next,0});}
+      }
+    }
+  };
+  acyclic(evaluation,"AST evaluation graph contains a cycle");
+  std::vector<std::vector<std::size_t>> borrow_graph(unit_.borrows.size());
+  for(std::size_t i=0;i<unit_.borrows.size();++i)for(auto dependency:unit_.borrows[i].dependencies){lookup(unit_.borrows,dependency,"borrow dependency");borrow_graph[i].push_back(dependency.value-1);}
+  acyclic(borrow_graph,"borrow dependency cycle");
   for (const auto& borrow : unit_.borrows) {
     if (borrow.root_declaration) declaration(*borrow.root_declaration);
     if (borrow.owner_value) expression(*borrow.owner_value);
@@ -419,12 +477,14 @@ std::string Lowerer::symbol(ast::DeclId id) {
 }
 std::string Lowerer::signature(const Function& function) {
   // IR's printer remains authoritative; this is a compact export manifest.
-  auto name = [](const Type& t) {
+  std::function<std::string(const Type&)> name = [&](const Type& t) {
     if (t.isVoid()) return std::string("void");
-    if (t.isInteger()) return "i" + std::to_string(t.bits());
-    if (t.kind() == TypeKind::Double) return std::string("double");
-    if (t.kind() == TypeKind::Pointer) return std::string("ptr");
-    return std::string("{ptr,i64}");
+    if (t.isInteger()) return "i"+std::to_string(t.bits());
+    if (t.kind()==TypeKind::Double) return std::string("double");
+    if (t.kind()==TypeKind::Pointer) return std::string("ptr");
+    std::string text="{";
+    for(std::size_t i=0;i<t.elementCount();++i){if(i)text+=',';text+=name(t.elementType(i));}
+    return text+'}';
   };
   std::string text = name(function.returnType()) + "(";
   for (std::size_t i = 0; i < function.arguments().size(); ++i) { if (i) text += ','; text += name(function.argument(i).type()); }
@@ -434,7 +494,7 @@ void Lowerer::declareFunctions() {
   for (std::uint32_t i = 1; i <= unit_.declarations.size(); ++i) {
     const auto& d = unit_.declarations[i-1]; current_ = &d.node;
     const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); if (!f || f->builtin != ast::BuiltinOperation::None) continue;
-    const bool define = primary_.count(d.module.value) && (f->body.has_value() || (f->is_constructor && d.node.origin == ast::SourceOrigin::Synthesized));
+    const bool define = primary_.count(d.module.value) && f->linkage != ast::Linkage::ImportedNative && f->linkage != ast::Linkage::ImportedNova && (f->body.has_value() || (f->is_constructor && d.node.origin == ast::SourceOrigin::Synthesized));
 
     std::vector<const Type*> parameters;
     if (f->self_parameter) parameters.push_back(&context().pointerType());
@@ -446,7 +506,9 @@ void Lowerer::declareFunctions() {
     }
 
     const auto& result = f->execution != ast::ExecutionKind::Sync || (f->linkage == ast::Linkage::ImportedNative && type(f->result.type).isAggregate()) ? context().pointerType() : f->result.mode == ast::ResultMode::Value ? type(f->result.type) : context().pointerType();
-    auto& ir_function = module().addFunction(symbol({i}), result, parameters, !define,
+    const auto function_symbol = symbol({i});
+    for (const auto& existing : module().functions()) if(existing->name()==function_symbol) fail("lowering_pending", "symbol encoding collision; supply an explicit shared symbol mapping for overloaded array types: "+function_symbol);
+    auto& ir_function = module().addFunction(function_symbol, result, parameters, !define,
       define && f->linkage == ast::Linkage::Internal ? ir::Linkage::Internal : ir::Linkage::External);
     functions_[i] = &ir_function;
     if (define && f->linkage == ast::Linkage::Exported) output_.exports.push_back({i, ir_function.name(), signature(ir_function)});
@@ -523,6 +585,7 @@ LoweredModule Lowerer::run() {
   validate();
   for (const auto& t : unit_.types) if (!std::holds_alternative<ast::BuiltinType>(t)) managed_needed_ = true;
   for (const auto& d : unit_.declarations) if (const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); f && f->execution != ast::ExecutionKind::Sync) managed_needed_ = true;
+  for(std::uint32_t i=1;i<=unit_.declarations.size();++i)if(std::holds_alternative<ast::ClassDecl>(unit_.declarations[i-1].payload)) (void)classLayout({i});
   declareFunctions();
   // Global values are compile-time constants; evaluating mutable initializers at
   // module-load time would silently change Nova semantics.
@@ -554,6 +617,15 @@ LoweredModule Lowerer::run() {
   std::vector<ast::DeclId> definitions;
   for (const auto& item : functions_) if (!item.second->isDeclaration()) definitions.push_back({item.first});
   for (auto id : definitions) lowerFunction(id);
+  for (const auto& item : classes_) {
+    ClassMetadata metadata{item.first, declaration({item.first}).name, item.second.size, item.second.alignment, {}, {}};
+    for (const auto& field : item.second.fields) metadata.fields.push_back({field.first,field.second});
+    for (std::size_t i=0;i<item.second.methods.size();++i) {
+      auto id=item.second.methods[i]; metadata.methods.push_back({id,i,functions_.at(id)->name()});
+    }
+    output_.classes.push_back(std::move(metadata));
+  }
+  if(options_.emit_entrypoint) entrypoint();
   current_ = nullptr;
   const auto diagnostics = ir::verify(module());
   if (!diagnostics.empty()) fail("lowering_invalid_ir", diagnostics.front().message);
@@ -1227,8 +1299,8 @@ Result<LoweredModule> lower(const ast::TranslationUnit& unit, const LoweringOpti
 }
 Result<std::string> emitBackendIR(const ir::Module& module) {
   diagnostics::Registry registry;
-  if (module.target().triple.empty() || module.target().triple.compare(0, 7, "x86_64-") != 0)
-    return Failure((DiagnosticBuilder(registry.get("lowering_target")) << "explicit x86_64 target triple required").build());
+  if (module.target().triple != "x86_64-unknown-linux-gnu")
+    return Failure((DiagnosticBuilder(registry.get("lowering_target")) << "backend profile requires x86_64-unknown-linux-gnu").build());
   const auto diagnostics = ir::verify(module);
   if (!diagnostics.empty()) {
     std::vector<diagnostics::Diagnostic> result;

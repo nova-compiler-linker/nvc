@@ -27,6 +27,7 @@ struct LoweringOptions {
   // Explicit choice for the contract P03: mathematical range induction uses i64,
   // never exposing out-of-i32 terminal values or inventing an extra trap.
   bool wide_range_induction = false;
+  bool emit_entrypoint = false; // exactly one primary Nova main(), else library
   // Explicit native/exported symbol overrides keyed by one-based DeclId.
   // ImportedNative declarations require this map; no guessed native ABI name.
   std::map<std::uint32_t, std::string> symbols;
@@ -38,6 +39,15 @@ struct Export {
   std::uint32_t declaration;
   std::string symbol, signature;
 };
+struct FieldLayout { std::uint32_t declaration; std::size_t offset; };
+struct MethodLayout { std::uint32_t declaration; std::size_t slot; std::string symbol; };
+struct ClassMetadata {
+  std::uint32_t declaration;
+  std::string name;
+  std::size_t size, alignment;
+  std::vector<FieldLayout> fields;
+  std::vector<MethodLayout> methods;
+};
 struct LoweredModule {
   // Destruction order matters: module first, then its Context.
   std::unique_ptr<ir::Context> context;
@@ -45,6 +55,7 @@ struct LoweredModule {
   std::string runtime_abi;
   std::vector<RuntimeRequirement> requirements;
   std::vector<Export> exports;
+  std::vector<ClassMetadata> classes;
 };
 
 // Validates the read-only Typed AST before producing owned IR. Failure never
@@ -54,5 +65,6 @@ diagnostics::Result<LoweredModule> lower(const nova::ast::v1::TranslationUnit& u
 // Delivery checks target configuration, verifies IR, and emits LLVM-18 text.
 // This is also the bridge for modules constructed by existing middle-end users.
 diagnostics::Result<std::string> emitBackendIR(const ir::Module& module);
+std::string emitBackendManifest(const LoweredModule& module);
 
 } // namespace nvc::lowering

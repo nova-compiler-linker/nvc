@@ -124,7 +124,7 @@ void rejections() {
   auto cycle=f.unit; cycle.scopes[0].parent=ast::ScopeId{1}; CHECK(!lower(cycle,f.options));
   auto unchecked=f.unit; unchecked.checks.definite_initialization=false; CHECK(!lower(unchecked,f.options));
   Fixture zero; auto z=zero.function(); zero.body(z,{zero.ret(z,zero.binary(ast::BinaryOp::Divide,zero.number(1),zero.number(0)))});
-  auto result=lower(zero.unit,zero.options); CHECK(!result && result.error().diagnostics[0].id=="nova_integer_overflow");
+  auto result=lower(zero.unit,zero.options); CHECK(!result && result.error().diagnostics[0].id=="NOVA-R-INT-OVERFLOW");
 }
 }
 int main(int argc,char**argv) {
