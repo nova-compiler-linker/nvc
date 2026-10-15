@@ -550,6 +550,22 @@ void unrollConstantsAndObservableCalls() {
     CHECK(!run(f.module, "loop-unroll").changed);
   }
 }
+void instcombineIntegerIdentities() {
+  for (unsigned bits : {1u, 8u, 32u, 64u}) {
+    Fixture f; const auto& type = f.context.intType(bits);
+    auto number = [&](std::uint64_t value) -> ConstantInt& { return f.context.integer(type, value); };
+    auto& fn = f.module.addFunction("combine", type, {&type}); Builder b(fn.addBlock());
+    auto& start = b.add(number(7), fn.argument(0)); auto& chain = b.add(start, number(9));
+    auto& identity = b.mul(chain, number(1)); auto& zero = b.sub(fn.argument(0), fn.argument(0));
+    b.ret(b.add(identity, zero));
+    const std::vector<std::uint64_t> inputs{0, 1, 127, 255, 0xffffffff, ~std::uint64_t{0}};
+    std::vector<std::uint64_t> expected;
+    for (auto input : inputs) expected.push_back(execute(fn, {input}));
+    CHECK(run(f.module, "instcombine").changed);
+    for (std::size_t i = 0; i < inputs.size(); ++i) CHECK(execute(fn, {inputs[i]}) == expected[i]);
+    CHECK(!run(f.module, "instcombine").changed);
+  }
+}
 } // namespace
 
 int main() {
@@ -580,7 +596,8 @@ int main() {
       {"licm invariant chains and zero trip", licmInvariantChains},
       {"licm memory and call barriers", licmRetainsMemoryAndCalls},
       {"indvars equivalent and distinct recurrences", indvarsEquivalentAndDifferentRecurrences},
-      {"loop-unroll bounded counts calls and parallel phis", unrollConstantsAndObservableCalls}};
+      {"loop-unroll bounded counts calls and parallel phis", unrollConstantsAndObservableCalls},
+      {"instcombine integer widths and identities", instcombineIntegerIdentities}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

@@ -4,6 +4,7 @@
 #include "nvc/middle/DeadCode.h"
 #include "nvc/middle/MemoryOptimization.h"
 #include "nvc/middle/LoopOptimization.h"
+#include "nvc/middle/ScalarOptimization.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -30,7 +31,7 @@ const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
       "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops", "loop-simplify", "loop-rotate",
-      "scalar-evolution", "da", "licm", "indvars", "loop-unroll"};
+      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -53,6 +54,9 @@ PipelineResult PassManager::run(ir::Module& module) const {
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "instcombine") {
+      for (const auto& function : module.functions()) execution.rewritten_instructions += combineInstructions(*function);
+      execution.changed = execution.rewritten_instructions != 0;
     } else if (name == "loop-unroll") {
       for (const auto& function : module.functions()) execution.changed_loops += unrollSmallLoops(*function, analyses);
       execution.changed = execution.changed_loops != 0;
