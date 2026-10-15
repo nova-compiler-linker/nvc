@@ -19,6 +19,9 @@ bool compareBits(Predicate predicate, std::uint64_t a, std::uint64_t b, unsigned
   return false;
 }
 }
+bool evaluateIntegerComparison(Predicate predicate, std::uint64_t left, std::uint64_t right, unsigned bits) {
+  return compareBits(predicate, left, right, bits);
+}
 Value* simplifyInstruction(Instruction& instruction, bool& changed) {
   auto& context = instruction.type().context();
   const auto opcode = instruction.opcode();

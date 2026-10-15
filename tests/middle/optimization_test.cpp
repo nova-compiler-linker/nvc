@@ -590,6 +590,32 @@ void simplifyCfgDeadEdgesAndMerging() {
     CHECK(!run(f.module, "simplifycfg").changed);
   }
 }
+void sccpExecutableEdgesAndLoopLattice() {
+  Fixture f;
+  auto& effect = f.module.addFunction("effect", f.i32, {}, true);
+  auto& fn = f.module.addFunction("sparse", f.i32, {&f.i32});
+  auto& entry = fn.addBlock(); auto& yes = fn.addBlock(); auto& no = fn.addBlock(); auto& merge = fn.addBlock();
+  Builder b(entry); auto& test = b.compare(Predicate::EQ, f.number(3), f.number(3)); b.conditionalBranch(test, yes, no);
+  b.setInsertPoint(yes); auto& seven = b.add(f.number(4), f.number(3)); b.branch(merge);
+  b.setInsertPoint(no); auto& called = b.call(effect, {}); b.branch(merge);
+  b.setInsertPoint(merge); auto& phi = b.phi(f.i32); phi.addIncoming(seven, yes); phi.addIncoming(called, no);
+  b.ret(b.add(phi, fn.argument(0)));
+  CHECK(execute(fn, {19}) == 26);
+  CHECK(run(f.module, "sccp").changed && execute(fn, {19}) == 26);
+  CHECK(count(fn, Opcode::Call) == 0 && fn.blocks().size() == 1);
+  CHECK(!run(f.module, "sccp").changed);
+
+  auto& loop_fn = f.module.addFunction("dynamic", f.i32, {&f.i32});
+  auto& start = loop_fn.addBlock(); auto& header = loop_fn.addBlock(); auto& body = loop_fn.addBlock(); auto& exit = loop_fn.addBlock();
+  b.setInsertPoint(start); b.branch(header);
+  b.setInsertPoint(header); auto& index = b.phi(f.i32); index.addIncoming(f.number(0), start);
+  auto& condition = b.compare(Predicate::ULT, index, loop_fn.argument(0)); b.conditionalBranch(condition, body, exit);
+  b.setInsertPoint(body); auto& inc = b.add(index, f.number(1)); b.branch(header); index.addIncoming(inc, body);
+  b.setInsertPoint(exit); b.ret(index);
+  run(f.module, "sccp");
+  for (unsigned n = 0; n < 20; ++n) CHECK(execute(loop_fn, {n}) == n);
+  CHECK(count(loop_fn, Opcode::Phi) == 1);
+}
 } // namespace
 
 int main() {
@@ -622,7 +648,8 @@ int main() {
       {"indvars equivalent and distinct recurrences", indvarsEquivalentAndDifferentRecurrences},
       {"loop-unroll bounded counts calls and parallel phis", unrollConstantsAndObservableCalls},
       {"instcombine integer widths and identities", instcombineIntegerIdentities},
-      {"simplifycfg dead edges and block merging", simplifyCfgDeadEdgesAndMerging}};
+      {"simplifycfg dead edges and block merging", simplifyCfgDeadEdgesAndMerging},
+      {"sccp executable edges and loop lattice", sccpExecutableEdgesAndLoopLattice}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {
