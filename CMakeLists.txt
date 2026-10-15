@@ -46,10 +46,13 @@ if(BUILD_TESTING)
   add_executable(nvc-pass-tests tests/middle/pass_test.cpp)
   target_link_libraries(nvc-pass-tests PRIVATE nvc_middle)
   add_test(NAME middle.passes COMMAND nvc-pass-tests)
-  set_tests_properties(middle.ir middle.passes PROPERTIES TIMEOUT 30)
+  add_executable(nvc-optimization-tests tests/middle/optimization_test.cpp)
+  target_link_libraries(nvc-optimization-tests PRIVATE nvc_middle)
+  add_test(NAME middle.optimizations COMMAND nvc-optimization-tests)
+  set_tests_properties(middle.ir middle.passes middle.optimizations PROPERTIES TIMEOUT 30)
   add_custom_target(check
     COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure
-    DEPENDS nvc-ir-tests nvc-pass-tests
+    DEPENDS nvc-ir-tests nvc-pass-tests nvc-optimization-tests
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     USES_TERMINAL)
 endif()

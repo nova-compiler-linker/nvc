@@ -1,0 +1,101 @@
+#include "Interpreter.h"
+#include "nvc/ir/Printer.h"
+#include "nvc/middle/PassManager.h"
+
+#include <functional>
+#include <iostream>
+
+namespace {
+using namespace nvc::ir;
+using namespace nvc::middle;
+using nvc::test::execute;
+void check(bool value, int line) {
+  if (!value) throw std::runtime_error("check failed at line " + std::to_string(line));
+}
+#define CHECK(value) check(static_cast<bool>(value), __LINE__)
+struct Fixture {
+  Context context;
+  Module module{context, "optimization-test", {"x86_64-unknown-unknown", ""}};
+  const Type& i32 = context.intType(32);
+  const Type& i1 = context.intType(1);
+  ConstantInt& number(std::uint64_t value) { return context.integer(i32, value); }
+};
+PipelineResult run(Module& module, const char* name) {
+  PassManager manager;
+  manager.add(name);
+  return manager.run(module);
+}
+std::size_t count(const Function& function, Opcode opcode) {
+  std::size_t result = 0;
+  for (const auto& block : function.blocks())
+    for (const auto& instruction : block->instructions()) result += instruction->opcode() == opcode;
+  return result;
+}
+void dceChains() {
+  Fixture f;
+  auto& function = f.module.addFunction("chain", f.i32, {&f.i32});
+  Builder b(function.addBlock());
+  auto& a = b.add(function.argument(0), f.number(3));
+  auto& c = b.mul(a, a);
+  b.sub(c, a);
+  auto& result = b.add(function.argument(0), f.number(1));
+  b.ret(result);
+  const auto revision = function.cfgRevision();
+  std::vector<std::uint64_t> expected;
+  for (auto value : {0u, 1u, 0xffffffffu}) expected.push_back(execute(function, {value}));
+  const auto optimized = run(f.module, "dce");
+  CHECK(optimized.executions[0].removed_instructions == 3);
+  CHECK(count(function, Opcode::Add) == 1);
+  CHECK(function.cfgRevision() == revision);
+  std::size_t i = 0;
+  for (auto value : {0u, 1u, 0xffffffffu}) CHECK(execute(function, {value}) == expected[i++]);
+  CHECK(!run(f.module, "dce").changed);
+}
+void dceEffects() {
+  Fixture f;
+  auto& callee = f.module.addFunction("unknown", f.i32, {}, true);
+  auto& function = f.module.addFunction("effects", f.context.voidType(), {});
+  Builder b(function.addBlock());
+  auto& dead_slot = b.allocate(f.i32);
+  b.load(f.i32, dead_slot);
+  auto& slot = b.allocate(f.i32);
+  b.store(f.number(42), slot);
+  b.load(f.i32, slot, true);
+  b.call(callee, {});
+  b.retVoid();
+  CHECK(run(f.module, "dce").executions[0].removed_instructions == 2);
+  CHECK(count(function, Opcode::Call) == 1);
+  CHECK(count(function, Opcode::Store) == 1);
+  CHECK(count(function, Opcode::Load) == 1);
+  CHECK(count(function, Opcode::Alloca) == 1);
+}
+void dcePreservesLivePhiAndControl() {
+  Fixture f;
+  auto& fn = f.module.addFunction("branch", f.i32, {&f.i1, &f.i32});
+  auto& entry = fn.addBlock(); auto& yes = fn.addBlock();
+  auto& no = fn.addBlock(); auto& merge = fn.addBlock();
+  Builder b(entry); b.conditionalBranch(fn.argument(0), yes, no);
+  b.setInsertPoint(yes); auto& a = b.add(fn.argument(1), f.number(1)); b.branch(merge);
+  b.setInsertPoint(no); auto& c = b.sub(fn.argument(1), f.number(1)); b.branch(merge);
+  b.setInsertPoint(merge); auto& phi = b.phi(f.i32);
+  phi.addIncoming(a, yes); phi.addIncoming(c, no); b.ret(phi);
+  const auto text = print(f.module);
+  CHECK(!run(f.module, "dce").changed);
+  CHECK(print(f.module) == text);
+  CHECK(execute(fn, {1, 8}) == 9 && execute(fn, {0, 8}) == 7);
+}
+} // namespace
+
+int main() {
+  const std::vector<std::pair<const char*, std::function<void()>>> tests{
+      {"dce recursive chains", dceChains},
+      {"dce observable effects", dceEffects},
+      {"dce live phis and control", dcePreservesLivePhiAndControl}};
+  for (const auto& test : tests) {
+    try { test.second(); }
+    catch (const std::exception& error) {
+      std::cerr << "FAIL " << test.first << ": " << error.what() << '\n'; return 1;
+    }
+  }
+  std::cout << tests.size() << " middle-end optimization tests passed\n";
+}

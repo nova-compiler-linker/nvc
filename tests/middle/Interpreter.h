@@ -1,0 +1,98 @@
+#pragma once
+
+#include "nvc/ir/IR.h"
+#include <map>
+#include <stdexcept>
+
+namespace nvc::test {
+using namespace ir;
+inline void require(bool condition) {
+  if (!condition) throw std::runtime_error("invalid test interpreter state");
+}
+
+// Independent, test-only scalar interpreter. Models IR bit arithmetic, not Nova lowering.
+inline std::uint64_t execute(const Function& function, const std::vector<std::uint64_t>& arguments) {
+  require(arguments.size() == function.arguments().size());
+  std::map<const Value*, std::uint64_t> values;
+  std::map<const Value*, std::uint64_t> memory;
+  auto mask = [](const Type& type) {
+    require(type.isInteger());
+    return type.bits() == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << type.bits()) - 1;
+  };
+  for (std::size_t i = 0; i < arguments.size(); ++i)
+    values[&function.argument(i)] = arguments[i] & mask(function.argument(i).type());
+  auto get = [&](const Value& value) {
+    return value.kind() == ValueKind::ConstantInt ? static_cast<const ConstantInt&>(value).bits()
+                                                 : values.at(&value);
+  };
+  const BasicBlock* block = function.blocks().front().get();
+  const BasicBlock* predecessor = nullptr;
+  for (std::size_t steps = 0; steps < 100000; ++steps) {
+    std::vector<std::pair<const Value*, std::uint64_t>> phis;
+    for (const auto& instruction : block->instructions()) {
+      if (instruction->opcode() != Opcode::Phi) break;
+      bool found = false;
+      for (std::size_t i = 0; i < instruction->operandCount(); i += 2) {
+        if (&instruction->operand(i + 1) == predecessor) {
+          phis.emplace_back(instruction.get(), get(instruction->operand(i)));
+          found = true;
+          break;
+        }
+      }
+      require(found);
+    }
+    for (const auto& phi : phis) values[phi.first] = phi.second;
+    const BasicBlock* next = nullptr;
+    for (const auto& pointer : block->instructions()) {
+      const auto& instruction = *pointer;
+      auto operand = [&](std::size_t i) -> const Value& { return instruction.operand(i); };
+      switch (instruction.opcode()) {
+      case Opcode::Phi: break;
+      case Opcode::Alloca: memory.erase(&instruction); break;
+      case Opcode::Load: values[&instruction] = memory.at(&operand(0)); break;
+      case Opcode::Store: memory[&operand(1)] = get(operand(0)); break;
+      case Opcode::Add:
+        values[&instruction] = (get(operand(0)) + get(operand(1))) & mask(instruction.type());
+        break;
+      case Opcode::Sub:
+        values[&instruction] = (get(operand(0)) - get(operand(1))) & mask(instruction.type());
+        break;
+      case Opcode::Mul:
+        values[&instruction] = (get(operand(0)) * get(operand(1))) & mask(instruction.type());
+        break;
+      case Opcode::ICmp: {
+        const auto a = get(operand(0)), b = get(operand(1));
+        const auto sign = std::uint64_t{1} << (operand(0).type().bits() - 1);
+        bool result = false;
+        switch (instruction.predicate()) {
+        case Predicate::EQ: result = a == b; break;
+        case Predicate::NE: result = a != b; break;
+        case Predicate::ULT: result = a < b; break;
+        case Predicate::ULE: result = a <= b; break;
+        case Predicate::UGT: result = a > b; break;
+        case Predicate::UGE: result = a >= b; break;
+        case Predicate::SLT: result = (a ^ sign) < (b ^ sign); break;
+        case Predicate::SLE: result = (a ^ sign) <= (b ^ sign); break;
+        case Predicate::SGT: result = (a ^ sign) > (b ^ sign); break;
+        case Predicate::SGE: result = (a ^ sign) >= (b ^ sign); break;
+        }
+        values[&instruction] = result;
+        break;
+      }
+      case Opcode::Br: next = &static_cast<const BasicBlock&>(operand(0)); break;
+      case Opcode::CondBr:
+        next = &static_cast<const BasicBlock&>(operand(get(operand(0)) ? 1 : 2));
+        break;
+      case Opcode::Ret: return instruction.operandCount() ? get(operand(0)) : 0;
+      case Opcode::Call: throw std::runtime_error("test interpreter does not model external calls");
+      case Opcode::Unreachable: throw std::runtime_error("test executed unreachable");
+      }
+    }
+    require(next != nullptr);
+    predecessor = block;
+    block = next;
+  }
+  throw std::runtime_error("test interpreter step limit");
+}
+
+} // namespace nvc::test
