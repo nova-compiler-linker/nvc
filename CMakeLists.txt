@@ -59,7 +59,7 @@ if(BUILD_TESTING)
   set_tests_properties(middle.ir middle.passes middle.optimizations middle.pipeline-demo PROPERTIES TIMEOUT 30)
   add_custom_target(check
     COMMAND "${CMAKE_CTEST_COMMAND}" --output-on-failure
-    DEPENDS nvc-ir-tests nvc-pass-tests nvc-optimization-tests
+    DEPENDS nvc-ir-tests nvc-pass-tests nvc-optimization-tests nvc-pass-demo
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     USES_TERMINAL)
 endif()
