@@ -242,6 +242,18 @@ void BasicBlock::erase(Instruction& instruction) {
   function_.noteMutation(cfg);
 }
 
+GlobalVariable::GlobalVariable(Module& module, std::string name, const Type& type, std::uint64_t bits,
+                               bool constant, Linkage linkage, bool unnamed_address)
+    : Value(module.context().pointerType(), ValueKind::GlobalVariable), module_(module), name_(std::move(name)),
+      value_type_(type), initializer_bits_(bits), constant_(constant), linkage_(linkage), unnamed_address_(unnamed_address) {}
+bool GlobalVariable::setConstant(bool value) noexcept {
+  if (constant_ == value) return false;
+  constant_ = value; ++module_.revision_; return true;
+}
+bool GlobalVariable::setLinkage(Linkage linkage) noexcept {
+  if (linkage_ == linkage) return false;
+  linkage_ = linkage; ++module_.revision_; return true;
+}
 Function::Function(Module& module, std::string name, const Type& result,
                    const std::vector<const Type*>& parameters, bool declaration, Linkage linkage)
     : Value(module.context().pointerType(), ValueKind::Function), module_(module),
@@ -320,6 +332,8 @@ Function& Module::addFunction(std::string name, const Type& result,
                              Linkage linkage) {
   require(!declaration || linkage == Linkage::External, "internal function requires a definition");
   require(!name.empty(), "function name must not be empty");
+  require(std::none_of(globals_.begin(), globals_.end(), [&](const auto& global) { return global->name() == name; }),
+          "function collides with global symbol");
   require(std::none_of(functions_.begin(), functions_.end(),
                        [&](const auto& item) { return item->name() == name; }),
           "duplicate function symbol");
@@ -334,6 +348,27 @@ Function& Module::addFunction(std::string name, const Type& result,
       new Function(*this, std::move(name), result, parameters, declaration, linkage)));
   ++revision_;
   return *functions_.back();
+}
+GlobalVariable& Module::addGlobal(std::string name, const Type& type, std::uint64_t bits,
+                                 bool constant, Linkage linkage, bool unnamed_address) {
+  require(!name.empty() && type.isInteger(), "initial global subset requires a name and integer type");
+  sameContext(type, context_);
+  require(std::none_of(functions_.begin(), functions_.end(), [&](const auto& item) { return item->name() == name; }) &&
+          std::none_of(globals_.begin(), globals_.end(), [&](const auto& item) { return item->name() == name; }),
+          "duplicate global symbol");
+  const auto normalized = context_.integer(type, bits).bits();
+  globals_.push_back(std::unique_ptr<GlobalVariable>(new GlobalVariable(
+      *this, std::move(name), type, normalized, constant, linkage, unnamed_address)));
+  ++revision_; return *globals_.back();
+}
+void Module::eraseGlobals(const std::vector<GlobalVariable*>& globals) {
+  const std::set<GlobalVariable*> removed(globals.begin(), globals.end());
+  require(removed.size() == globals.size(), "duplicate global in erase set");
+  for (const auto* global : globals)
+    require(global && &global->module() == this && global->uses().empty(), "cannot erase a foreign or used global");
+  globals_.erase(std::remove_if(globals_.begin(), globals_.end(),
+                               [&](const auto& item) { return removed.count(item.get()) != 0; }), globals_.end());
+  if (!globals.empty()) ++revision_;
 }
 void Module::eraseFunctions(const std::vector<Function*>& functions) {
   const std::set<Function*> removed(functions.begin(), functions.end());
@@ -409,6 +444,8 @@ Instruction& Builder::addressElement(Value& address, const Type& source, const s
 Instruction& Builder::load(const Type& type, Value& address, bool is_volatile) {
   require(type.isFirstClass(), "load requires a first-class result type");
   require(address.type().kind() == TypeKind::Pointer, "load requires a pointer address");
+  if (address.kind() == ValueKind::GlobalVariable)
+    require(&static_cast<const GlobalVariable&>(address).valueType() == &type, "global load type mismatch");
   if (address.kind() == ValueKind::Instruction) {
     const auto& definition = static_cast<const Instruction&>(address);
     require(definition.opcode() != Opcode::Alloca || definition.memoryType() == &type,
@@ -421,6 +458,10 @@ Instruction& Builder::load(const Type& type, Value& address, bool is_volatile) {
 Instruction& Builder::store(Value& value, Value& address, bool is_volatile) {
   require(value.type().isFirstClass(), "store requires a first-class value");
   require(address.type().kind() == TypeKind::Pointer, "store requires a pointer address");
+  if (address.kind() == ValueKind::GlobalVariable) {
+    const auto& global = static_cast<const GlobalVariable&>(address);
+    require(!global.isConstant() && &global.valueType() == &value.type(), "invalid global store");
+  }
   if (address.kind() == ValueKind::Instruction) {
     const auto& definition = static_cast<const Instruction&>(address);
     require(definition.opcode() != Opcode::Alloca || definition.memoryType() == &value.type(),

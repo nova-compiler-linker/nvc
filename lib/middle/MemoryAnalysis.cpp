@@ -25,6 +25,9 @@ void BasicAliasAnalysis::requirePointer(const Value& value) const {
   if (value.kind() == ValueKind::Function &&
       &static_cast<const Function&>(value).module() != &function_.module())
     throw std::invalid_argument("alias query function belongs to another module");
+  if (value.kind() == ValueKind::GlobalVariable &&
+      &static_cast<const GlobalVariable&>(value).module() != &function_.module())
+    throw std::invalid_argument("alias query global belongs to another module");
 }
 bool BasicAliasAnalysis::isLocalNonEscaping(const Value& address) const {
   requireFresh(); requirePointer(address);

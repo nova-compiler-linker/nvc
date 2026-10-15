@@ -125,6 +125,11 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
           if (allocation.opcode() == Opcode::GEP && allocation.indexedType() != &value_type)
             error(Code::TypeMismatch, "GEP access does not match indexed type");
         }
+        if (address.kind() == ValueKind::GlobalVariable) {
+          const auto& global = static_cast<const GlobalVariable&>(address);
+          if (&global.valueType() != &value_type || (!load && global.isConstant()))
+            error(Code::TypeMismatch, "invalid direct global memory access");
+        }
         break;
       }
       case Opcode::Call:
@@ -181,6 +186,9 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
           break;
         case ValueKind::Function:
           foreign |= &static_cast<const Function&>(value).module() != &function.module();
+          break;
+        case ValueKind::GlobalVariable:
+          foreign |= &static_cast<const GlobalVariable&>(value).module() != &function.module();
           break;
         case ValueKind::ConstantInt:
           break;
@@ -271,6 +279,7 @@ std::vector<VerificationDiagnostic> verify(const Module& module) {
   Diagnostics diagnostics;
   std::set<const Value*> values;
   std::set<const Instruction*> instructions;
+  for (const auto& global : module.globals()) values.insert(global.get());
   for (const auto& function : module.functions()) {
     values.insert(function.get());
     for (const auto& argument : function->arguments()) values.insert(argument.get());

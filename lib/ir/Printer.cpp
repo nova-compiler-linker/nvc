@@ -89,6 +89,8 @@ public:
       return integerText(static_cast<const ConstantInt&>(value));
     if (value.kind() == ValueKind::Function)
       return "@" + quote(static_cast<const Function&>(value).name());
+    if (value.kind() == ValueKind::GlobalVariable)
+      return "@" + quote(static_cast<const GlobalVariable&>(value).name());
     return names_.at(&value);
   }
   std::string typed(const Value& value) const { return typeText(value.type()) + " " + reference(value); }
@@ -172,6 +174,14 @@ std::string print(const Module& module) {
     output << "target datalayout = " << quote(module.target().data_layout) << "\n";
   if (!module.target().triple.empty())
     output << "target triple = " << quote(module.target().triple) << "\n";
+  for (const auto& global : module.globals()) {
+    const auto& initializer = module.context().integer(global->valueType(), global->initializerBits());
+    output << "\n@" << quote(global->name()) << " = "
+           << (global->linkage() == Linkage::Internal ? "internal " : "")
+           << (global->unnamedAddress() ? "unnamed_addr " : "")
+           << (global->isConstant() ? "constant " : "global ") << typeText(global->valueType())
+           << " " << integerText(initializer) << "\n";
+  }
   for (const auto& function : module.functions()) {
     output << "\n" << (function->isDeclaration() ? "declare " : "define ")
            << (function->linkage() == Linkage::Internal ? "internal " : "")

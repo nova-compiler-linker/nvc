@@ -42,7 +42,7 @@ private:
   std::vector<const Type*> elements_;
 };
 
-enum class ValueKind { ConstantInt, Argument, Function, BasicBlock, Instruction };
+enum class ValueKind { ConstantInt, Argument, Function, BasicBlock, Instruction, GlobalVariable };
 
 class Value {
 public:
@@ -191,6 +191,29 @@ private:
 };
 
 enum class Linkage { External, Internal };
+class GlobalVariable final : public Value {
+public:
+  Module& module() const noexcept { return module_; }
+  const std::string& name() const noexcept { return name_; }
+  const Type& valueType() const noexcept { return value_type_; }
+  std::uint64_t initializerBits() const noexcept { return initializer_bits_; }
+  Linkage linkage() const noexcept { return linkage_; }
+  bool isConstant() const noexcept { return constant_; }
+  bool unnamedAddress() const noexcept { return unnamed_address_; }
+  bool setConstant(bool value) noexcept;
+  bool setLinkage(Linkage linkage) noexcept;
+private:
+  friend class Module;
+  GlobalVariable(Module& module, std::string name, const Type& type, std::uint64_t bits,
+                 bool constant, Linkage linkage, bool unnamed_address);
+  Module& module_;
+  std::string name_;
+  const Type& value_type_;
+  std::uint64_t initializer_bits_;
+  bool constant_;
+  Linkage linkage_;
+  bool unnamed_address_;
+};
 enum class MemoryEffects { Unknown, None, ReadOnly, WriteOnly };
 struct FunctionAttributes {
   MemoryEffects memory = MemoryEffects::Unknown;
@@ -257,6 +280,11 @@ public:
   const TargetDescription& target() const noexcept { return target_; }
   std::uint64_t revision() const noexcept { return revision_; }
   const std::vector<std::unique_ptr<Function>>& functions() const noexcept { return functions_; }
+  const std::vector<std::unique_ptr<GlobalVariable>>& globals() const noexcept { return globals_; }
+  GlobalVariable& addGlobal(std::string name, const Type& type, std::uint64_t bits,
+                            bool constant = false, Linkage linkage = Linkage::External,
+                            bool unnamed_address = false);
+  void eraseGlobals(const std::vector<GlobalVariable*>& globals);
   Function& addFunction(std::string name, const Type& result,
                         const std::vector<const Type*>& parameters,
                         bool declaration = false, Linkage linkage = Linkage::External);
@@ -265,10 +293,12 @@ public:
 
 private:
   friend class Function;
+  friend class GlobalVariable;
   Context& context_;
   std::string name_;
   TargetDescription target_;
   std::vector<std::unique_ptr<Function>> functions_;
+  std::vector<std::unique_ptr<GlobalVariable>> globals_;
   std::uint64_t revision_ = 0;
 };
 
