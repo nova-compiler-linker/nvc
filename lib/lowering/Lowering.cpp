@@ -255,6 +255,7 @@ Function& Lowerer::runtime(const std::string& name, const Type& result, const st
     return *function;
   }
   auto& function = module().addFunction(name, result, parameters, true);
+  if(result.isInteger()&&result.bits()<=8)function.setReturnZeroExtend(true);
   (void)sig; output_.requirements.push_back({name, signature(function), contract}); return function;
 }
 void Lowerer::trap(const char* semantic_code, std::int32_t numeric_code) {
@@ -496,8 +497,8 @@ std::string Lowerer::signature(const Function& function) {
     for(std::size_t i=0;i<t.elementCount();++i){if(i)text+=',';text+=name(t.elementType(i));}
     return text+'}';
   };
-  std::string text = name(function.returnType()) + "(";
-  for (std::size_t i = 0; i < function.arguments().size(); ++i) { if (i) text += ','; text += name(function.argument(i).type()); }
+  std::string text = (function.returnZeroExtend()?"zeroext ":"")+name(function.returnType()) + "(";
+  for (std::size_t i = 0; i < function.arguments().size(); ++i) { if (i) text += ','; text += name(function.argument(i).type())+(function.argument(i).zeroExtend()?" zeroext":""); }
   return text + ')';
 }
 void Lowerer::declareFunctions() {
@@ -520,6 +521,8 @@ void Lowerer::declareFunctions() {
     for (const auto& existing : module().functions()) if(existing->name()==function_symbol) fail("lowering_pending", "symbol encoding collision; supply an explicit shared symbol mapping for overloaded array types: "+function_symbol);
     auto& ir_function = module().addFunction(function_symbol, result, parameters, !define,
       define && f->linkage == ast::Linkage::Internal ? ir::Linkage::Internal : ir::Linkage::External);
+    if(result.isInteger()&&result.bits()<=8)ir_function.setReturnZeroExtend(true);
+    for(const auto& parameter:ir_function.arguments())if(parameter->type().isInteger()&&parameter->type().bits()<=8)parameter->setZeroExtend(true);
     functions_[i] = &ir_function;
     if (define && f->linkage == ast::Linkage::Exported) output_.exports.push_back({i, ir_function.name(), signature(ir_function)});
   }
@@ -600,6 +603,7 @@ LoweredModule Lowerer::run() {
   for (const auto& t : unit_.types) if (!std::holds_alternative<ast::BuiltinType>(t) || std::get<ast::BuiltinType>(t).kind == ast::BuiltinKind::String) managed_needed_ = true;
   for (const auto& e : unit_.expressions) if(e.info.category==ast::Category::Borrow||e.info.borrow)borrowing_needed_=true;
   for (const auto& d : unit_.declarations) if(const auto* v=std::get_if<ast::VariableDecl>(&d.payload);v&&v->binding!=ast::BindingMode::Value)borrowing_needed_=true;
+  managed_needed_ |= borrowing_needed_;
   for (const auto& d : unit_.declarations) if (const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); f && f->execution != ast::ExecutionKind::Sync) managed_needed_ = true;
   for(std::uint32_t i=1;i<=unit_.declarations.size();++i)if(std::holds_alternative<ast::ClassDecl>(unit_.declarations[i-1].payload)) (void)classLayout({i});
   declareFunctions();
@@ -1154,7 +1158,7 @@ Value* Lowerer::lowerCall(const ast::CallExpr& n) {
     if (method == layout.methods.end()) fail("lowering_invalid_ast", "method absent from static receiver vtable");
     auto& table = readAt(*receiver, 0, context().pointerType()); auto& address = readAt(table, 24+static_cast<std::size_t>(method-layout.methods.begin())*8, context().pointerType());
     std::vector<const Type*> parameters; for (const auto& a : target->second->arguments()) parameters.push_back(&a->type());
-    call = &mark(builder().indirectCall(address, target->second->returnType(), parameters, arguments));
+    call = &mark(builder().indirectCall(address, target->second->returnType(), parameters, arguments));call->setCallABI(*target->second);
   } else {
     if (n.dispatch != ast::DispatchKind::Direct && n.dispatch != ast::DispatchKind::Super) fail("lowering_invalid_ast", "invalid call dispatch kind");
     call = &mark(builder().call(*target->second, arguments));
@@ -1265,6 +1269,13 @@ void Lowerer::emit(ast::StmtId id) {
     [&](const ast::ForEachStmt& n) { lowerEach(id, n); },
     [&](const ast::ReturnStmt& n) {
       if (n.function.value != function_id_) fail("lowering_invalid_ast", "return targets another function");
+      if(n.value && function({function_id_}).result.mode!=ast::ResultMode::Value) {
+        const auto& returned=expression(*n.value);
+        if(returned.info.borrow) {
+          const auto& fact=lookup(unit_.borrows,*returned.info.borrow,"returned borrow");
+          if(fact.origin==ast::BorrowOriginKind::LocalSlot || fact.origin==ast::BorrowOriginKind::ParameterSlot) fail("lowering_invalid_ast","reference result cannot refer to a local/parameter slot");
+        }
+      }
       auto* value = n.value ? emit(*n.value) : nullptr; if (block_->terminated()) return;
       if (async_) {
         const auto& f = function({function_id_});

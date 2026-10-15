@@ -155,12 +155,15 @@ class Argument final : public Value {
 public:
   Function& function() const noexcept { return function_; }
   std::size_t index() const noexcept { return index_; }
+  bool zeroExtend() const noexcept { return zero_extend_; }
+  void setZeroExtend(bool value);
 
 private:
   friend class Function;
   Argument(const Type& type, Function& function, std::size_t index);
   Function& function_;
   std::size_t index_;
+  bool zero_extend_ = false;
 };
 
 enum class Opcode { Add, Sub, Mul, ICmp, Phi, Alloca, GEP, Load, Store, Call, Br, CondBr, Ret, Unreachable,
@@ -176,6 +179,9 @@ public:
   Predicate predicate() const noexcept { return predicate_; }
   FloatPredicate floatPredicate() const noexcept { return static_cast<FloatPredicate>(predicate_); }
   bool isCall() const noexcept { return opcode_ == Opcode::Call || opcode_ == Opcode::IndirectCall; }
+  bool returnZeroExtend() const noexcept { return call_return_zero_extend_; }
+  bool argumentZeroExtend(std::size_t index) const noexcept { return index < call_argument_zero_extend_.size() && call_argument_zero_extend_[index]; }
+  void setCallABI(const Function& prototype);
   const Type* memoryType() const noexcept { return memory_type_; }
   bool isVolatile() const noexcept { return volatile_; }
   unsigned alignment() const noexcept { return alignment_; }
@@ -214,6 +220,8 @@ private:
   const Type* memory_type_;
   bool volatile_;
   unsigned alignment_ = 0;
+  bool call_return_zero_extend_ = false;
+  std::vector<bool> call_argument_zero_extend_;
   std::vector<std::unique_ptr<Use>> operands_;
   std::optional<SourceLocation> source_location_;
   std::vector<DebugId> debug_references_;
@@ -305,6 +313,8 @@ public:
   Module& module() const noexcept { return module_; }
   const std::string& name() const noexcept { return name_; }
   const Type& returnType() const noexcept { return return_type_; }
+  bool returnZeroExtend() const noexcept { return return_zero_extend_; }
+  void setReturnZeroExtend(bool value);
   bool isDeclaration() const noexcept { return declaration_; }
   Linkage linkage() const noexcept { return linkage_; }
   FunctionAttributes attributes() const noexcept;
@@ -330,6 +340,7 @@ public:
 private:
   friend class Module;
   friend class Use;
+  friend class Argument;
   friend class Builder;
   friend class BasicBlock;
   friend class Instruction;
@@ -340,6 +351,7 @@ private:
   Module& module_;
   std::string name_;
   const Type& return_type_;
+  bool return_zero_extend_ = false;
   bool declaration_;
   Linkage linkage_;
   FunctionAttributes attributes_;

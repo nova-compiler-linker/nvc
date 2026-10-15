@@ -129,6 +129,21 @@ ConstantInt& Context::integer(const Type& type, std::uint64_t bits) {
 Argument::Argument(const Type& type, Function& function, std::size_t index)
     : Value(type, ValueKind::Argument), function_(function), index_(index) {}
 
+void Argument::setZeroExtend(bool value) {
+  require(!value || (type().isInteger() && type().bits() <= 32), "zeroext requires a small integer argument");
+  if(zero_extend_!=value){zero_extend_=value;function_.noteMutation(false);}
+}
+void Function::setReturnZeroExtend(bool value) {
+  require(!value || (return_type_.isInteger() && return_type_.bits() <= 32), "zeroext requires a small integer result");
+  if(return_zero_extend_!=value){return_zero_extend_=value;noteMutation(false);}
+}
+void Instruction::setCallABI(const Function& prototype) {
+  require(isCall() && &type()==&prototype.returnType() && operandCount()==prototype.arguments().size()+1, "call ABI prototype mismatch");
+  call_return_zero_extend_=prototype.returnZeroExtend();call_argument_zero_extend_.clear();
+  for(std::size_t i=0;i<prototype.arguments().size();++i){require(&operand(i+1).type()==&prototype.argument(i).type(),"call ABI argument mismatch");call_argument_zero_extend_.push_back(prototype.argument(i).zeroExtend());}
+  block_.function().noteMutation(false);
+}
+
 Instruction::Instruction(const Type& type, Opcode opcode, BasicBlock& block,
                          const std::vector<Value*>& operands, Predicate predicate,
                          const Type* memory_type, bool is_volatile)
@@ -172,6 +187,8 @@ void Instruction::setAlignment(unsigned alignment) {
 }
 void Instruction::copySourceMetadata(const Instruction& source) {
   alignment_ = source.alignment_;
+  call_return_zero_extend_ = source.call_return_zero_extend_;
+  call_argument_zero_extend_ = source.call_argument_zero_extend_;
   require(source.debug_references_.empty() || &source.block().function().module() == &block_.function().module(),
           "debug records belong to another module");
   source_location_ = source.source_location_; debug_references_ = source.debug_references_;
@@ -229,7 +246,7 @@ void Instruction::setCallArguments(const std::vector<Value*>& arguments) {
   replacement.reserve(arguments.size() + 1);
   replacement.push_back(std::unique_ptr<Use>(new Use(*this, callee)));
   for (auto* argument : arguments) replacement.push_back(std::unique_ptr<Use>(new Use(*this, *argument)));
-  operands_.swap(replacement);
+  operands_.swap(replacement);setCallABI(callee);
 }
 
 BasicBlock::BasicBlock(Function& function)
@@ -715,7 +732,7 @@ Instruction& Builder::call(Function& function, const std::vector<Value*>& argume
             "call argument type mismatch");
     operands.push_back(arguments[i]);
   }
-  return emit(function.returnType(), Opcode::Call, operands);
+  auto& instruction=emit(function.returnType(), Opcode::Call, operands);instruction.setCallABI(function);return instruction;
 }
 Instruction& Builder::branch(BasicBlock& destination) {
   require(&destination.function() == &block_->function(), "branch leaves its function");

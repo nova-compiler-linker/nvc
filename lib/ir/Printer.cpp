@@ -182,10 +182,10 @@ public:
       break;
     case Opcode::Call:
     case Opcode::IndirectCall:
-      output_ << "call " << typeText(instruction.type()) << " " << reference(operand(0)) << "(";
+      output_ << "call " << (instruction.returnZeroExtend() ? "zeroext " : "") << typeText(instruction.type()) << " " << reference(operand(0)) << "(";
       for (std::size_t i = 1; i < instruction.operandCount(); ++i) {
         if (i > 1) output_ << ", ";
-        output_ << typed(operand(i));
+        output_ << typeText(operand(i).type()) << (instruction.argumentZeroExtend(i-1) ? " zeroext " : " ") << reference(operand(i));
       }
       output_ << ")";
       break;
@@ -271,10 +271,10 @@ std::string print(const Module& module) {
   for (const auto& function : module.functions()) {
     output << "\n" << (function->isDeclaration() ? "declare " : "define ")
            << (function->linkage() == Linkage::Internal ? "internal " : "")
-           << typeText(function->returnType()) << " @" << quote(function->name()) << "(";
+           << (function->returnZeroExtend() ? "zeroext " : "") << typeText(function->returnType()) << " @" << quote(function->name()) << "(";
     for (std::size_t i = 0; i < function->arguments().size(); ++i) {
       if (i) output << ", ";
-      output << typeText(function->argument(i).type());
+      output << typeText(function->argument(i).type()) << (function->argument(i).zeroExtend() ? " zeroext" : "");
       if (!function->isDeclaration()) {
         FunctionPrinter names(output, *function); output << " " << names.reference(function->argument(i));
       }

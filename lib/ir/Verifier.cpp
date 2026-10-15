@@ -190,12 +190,13 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
           error(Code::OperandShape, "direct call requires a function operand");
         } else {
           const auto& callee = static_cast<const Function&>(instruction.operand(0));
+          if(instruction.returnZeroExtend()!=callee.returnZeroExtend())error(Code::TypeMismatch,"call result extension attribute mismatch");
           if (&callee.returnType() != &instruction.type() ||
               instruction.operandCount() != callee.arguments().size() + 1) {
             error(Code::TypeMismatch, "call signature does not match callee");
           } else {
             for (std::size_t a = 0; a < callee.arguments().size(); ++a)
-              if (&instruction.operand(a + 1).type() != &callee.argument(a).type())
+              if (instruction.argumentZeroExtend(a)!=callee.argument(a).zeroExtend() || &instruction.operand(a + 1).type() != &callee.argument(a).type())
                 error(Code::TypeMismatch, "call argument type does not match callee");
           }
         }
