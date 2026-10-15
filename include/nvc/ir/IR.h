@@ -141,6 +141,7 @@ private:
   friend class Builder;
   friend class BasicBlock;
   friend class Module;
+  friend class Function;
   Instruction(const Type& type, Opcode opcode, BasicBlock& block,
               const std::vector<Value*>& operands, Predicate predicate,
               const Type* memory_type = nullptr, bool is_volatile = false);
@@ -188,6 +189,9 @@ public:
   const std::vector<std::unique_ptr<BasicBlock>>& blocks() const noexcept { return blocks_; }
   Argument& argument(std::size_t index) const;
   BasicBlock& addBlock();
+  // Erase a closed instruction set, including mutually recursive dead phis.
+  // All users of a removed value must also belong to this set.
+  void eraseInstructions(const std::vector<Instruction*>& instructions);
 
 private:
   friend class Module;

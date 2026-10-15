@@ -84,13 +84,46 @@ void dcePreservesLivePhiAndControl() {
   CHECK(print(f.module) == text);
   CHECK(execute(fn, {1, 8}) == 9 && execute(fn, {0, 8}) == 7);
 }
+void adceDeadCycles() {
+  for (bool effects : {false, true}) {
+    Fixture f;
+    auto& callee = f.module.addFunction("effect", f.context.voidType(), {&f.i32}, true);
+    auto& fn = f.module.addFunction("cycle", f.context.voidType(), {});
+    auto& entry = fn.addBlock(); auto& loop = fn.addBlock();
+    Builder b(entry); b.branch(loop);
+    b.setInsertPoint(loop); auto& phi = b.phi(f.i32);
+    auto& increment = b.add(phi, f.number(1));
+    phi.addIncoming(f.number(0), entry); phi.addIncoming(increment, loop);
+    if (effects) b.call(callee, {&increment});
+    b.branch(loop);
+    CHECK(!run(f.module, "dce").changed);
+    const auto cfg = fn.cfgRevision();
+    const auto result = run(f.module, "adce");
+    CHECK(result.executions[0].removed_instructions == (effects ? 0u : 2u));
+    CHECK(fn.blocks().size() == 2 && count(fn, Opcode::Br) == 2);
+    CHECK(fn.cfgRevision() == cfg);
+    CHECK(count(fn, Opcode::Phi) == (effects ? 1u : 0u));
+    CHECK(!run(f.module, "adce").changed);
+  }
+}
+void eraseClosedSetRejectsLiveUsers() {
+  Fixture f;
+  auto& fn = f.module.addFunction("keep", f.i32, {});
+  Builder b(fn.addBlock()); auto& a = b.add(f.number(1), f.number(2)); b.ret(a);
+  const auto before = print(f.module);
+  bool rejected = false;
+  try { fn.eraseInstructions({&a}); } catch (const std::invalid_argument&) { rejected = true; }
+  CHECK(rejected && print(f.module) == before);
+}
 } // namespace
 
 int main() {
   const std::vector<std::pair<const char*, std::function<void()>>> tests{
       {"dce recursive chains", dceChains},
       {"dce observable effects", dceEffects},
-      {"dce live phis and control", dcePreservesLivePhiAndControl}};
+      {"dce live phis and control", dcePreservesLivePhiAndControl},
+      {"adce dead cycles and observable infinite loops", adceDeadCycles},
+      {"closed erase set keeps live users", eraseClosedSetRejectsLiveUsers}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

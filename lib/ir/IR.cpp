@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <stdexcept>
+#include <set>
 
 namespace nvc::ir {
 namespace {
@@ -169,6 +170,18 @@ BasicBlock& Function::addBlock() {
 void Function::noteMutation(bool cfg) noexcept {
   ++revision_;
   if (cfg) ++cfg_revision_;
+}
+void Function::eraseInstructions(const std::vector<Instruction*>& instructions) {
+  const std::set<Instruction*> removed(instructions.begin(), instructions.end());
+  require(removed.size() == instructions.size(), "duplicate instruction in erase set");
+  for (const auto* instruction : instructions) {
+    require(instruction && &instruction->block().function() == this,
+            "erase set contains an instruction from another function");
+    for (const auto* use : instruction->uses())
+      require(removed.count(&use->user()) != 0, "erase set has an external live user");
+  }
+  for (auto* instruction : instructions) instruction->dropReferences();
+  for (auto* instruction : instructions) instruction->block().erase(*instruction);
 }
 
 Module::Module(Context& context, std::string name, TargetDescription target)

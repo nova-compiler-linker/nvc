@@ -41,4 +41,28 @@ std::size_t eliminateDeadCode(Function& function) {
   return removed;
 }
 
+std::size_t eliminateAggressiveDeadCode(Function& function) {
+  std::set<const Instruction*> live;
+  std::vector<const Instruction*> work;
+  for (const auto& block : function.blocks())
+    for (const auto& instruction : block->instructions())
+      if (hasObservableEffect(*instruction)) work.push_back(instruction.get());
+  while (!work.empty()) {
+    const auto* instruction = work.back();
+    work.pop_back();
+    if (!live.insert(instruction).second) continue;
+    for (std::size_t i = 0; i < instruction->operandCount(); ++i) {
+      const auto& operand = instruction->operand(i);
+      if (operand.kind() == ValueKind::Instruction)
+        work.push_back(static_cast<const Instruction*>(&operand));
+    }
+  }
+  std::vector<Instruction*> removed;
+  for (const auto& block : function.blocks())
+    for (const auto& instruction : block->instructions())
+      if (!live.count(instruction.get())) removed.push_back(instruction.get());
+  function.eraseInstructions(removed);
+  return removed.size();
+}
+
 } // namespace nvc::middle
