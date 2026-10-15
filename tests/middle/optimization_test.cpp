@@ -820,6 +820,23 @@ void constmergeAddressIdentityAndType() {
   CHECK(f.module.globals().size() == 5 && a.uses().size() == 2 && execute(fn, {}) == 14);
   CHECK(!run(f.module, "constmerge").changed);
 }
+void internalizeRequiresExplicitExports() {
+  Fixture f;
+  auto& global = f.module.addGlobal("public_value", f.i32, 7);
+  f.module.addGlobal("private_value", f.i32, 9);
+  auto& entry = f.module.addFunction("entry", f.i32, {});
+  auto& helper = f.module.addFunction("helper", f.i32, {});
+  Builder b(entry.addBlock()); b.ret(f.number(7)); b.setInsertPoint(helper.addBlock()); b.ret(f.number(9));
+  const auto before = print(f.module);
+  PassManager rejected; rejected.add("internalize"); bool failed = false;
+  try { rejected.run(f.module); } catch (const std::invalid_argument&) { failed = true; }
+  CHECK(failed && print(f.module) == before);
+  PassManager accepted; accepted.setExportedSymbols({"entry", "public_value"}); accepted.add("internalize");
+  CHECK(accepted.run(f.module).changed);
+  CHECK(entry.linkage() == Linkage::External && global.linkage() == Linkage::External);
+  CHECK(helper.linkage() == Linkage::Internal && !accepted.run(f.module).changed);
+  CHECK(run(f.module, "globaldce").changed && f.module.functions().size() == 1 && f.module.globals().size() == 1);
+}
 } // namespace
 
 int main() {
@@ -865,7 +882,8 @@ int main() {
       {"globalopt readonly storage and public identity", globaloptReadonlyAndPublicIdentity},
       {"globalopt mutable escaped volatile preservation", globaloptMutableEscapedAndVolatile},
       {"deadargelim signature and argument effects", deadargelimSignatureAndEvaluation},
-      {"constmerge preserves address identity visibility and type", constmergeAddressIdentityAndType}};
+      {"constmerge preserves address identity visibility and type", constmergeAddressIdentityAndType},
+      {"internalize explicit exports and globaldce integration", internalizeRequiresExplicitExports}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

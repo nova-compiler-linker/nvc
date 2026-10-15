@@ -293,6 +293,11 @@ void Function::noteMutation(bool cfg) noexcept {
 FunctionAttributes Function::attributes() const noexcept {
   return attributes_revision_ == module_.revision() ? attributes_ : FunctionAttributes{};
 }
+bool Function::setLinkage(Linkage linkage) {
+  require(!declaration_ || linkage == Linkage::External, "internal function requires a definition");
+  if (linkage_ == linkage) return false;
+  linkage_ = linkage; noteMutation(false); return true;
+}
 bool Function::setInferredAttributes(FunctionAttributes attributes) noexcept {
   const auto old = this->attributes();
   const bool changed = old.memory != attributes.memory || old.no_recurse != attributes.no_recurse;

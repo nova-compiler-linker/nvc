@@ -35,7 +35,7 @@ const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
       "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops", "loop-simplify", "loop-rotate",
-      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline", "tailcallelim", "globalopt", "deadargelim", "constmerge"};
+      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline", "tailcallelim", "globalopt", "deadargelim", "constmerge", "internalize"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -51,6 +51,8 @@ void PassManager::add(std::string_view name) {
 }
 PipelineResult PassManager::run(ir::Module& module) const {
   requireVerified(module, "invalid pipeline input");
+  if (std::find(pipeline_.begin(), pipeline_.end(), "internalize") != pipeline_.end() && !exports_)
+    throw std::invalid_argument("internalize requires an explicit complete export list");
   FunctionAnalysisManager analyses(module);
   ModuleAnalysisManager module_analyses(module);
   PipelineResult result;
@@ -59,6 +61,8 @@ PipelineResult PassManager::run(ir::Module& module) const {
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "internalize") {
+      execution.changed_symbols = internalizeSymbols(module, *exports_); execution.changed = execution.changed_symbols != 0;
     } else if (name == "constmerge") {
       execution.removed_globals = mergeConstants(module); execution.changed = execution.removed_globals != 0;
     } else if (name == "deadargelim") {

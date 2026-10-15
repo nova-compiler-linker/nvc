@@ -229,6 +229,7 @@ public:
   bool isDeclaration() const noexcept { return declaration_; }
   Linkage linkage() const noexcept { return linkage_; }
   FunctionAttributes attributes() const noexcept;
+  bool setLinkage(Linkage linkage);
   bool setInferredAttributes(FunctionAttributes attributes) noexcept;
   std::uint64_t revision() const noexcept { return revision_; }
   std::uint64_t cfgRevision() const noexcept { return cfg_revision_; }

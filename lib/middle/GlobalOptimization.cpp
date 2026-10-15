@@ -1,5 +1,7 @@
 #include "nvc/middle/GlobalOptimization.h"
 #include <map>
+#include <set>
+#include <stdexcept>
 
 namespace nvc::middle {
 using namespace ir;
@@ -40,5 +42,19 @@ std::size_t mergeConstants(Module& module) {
     else { global->replaceAllUsesWith(*representative); removed.push_back(global.get()); }
   }
   module.eraseGlobals(removed); return removed.size();
+}
+std::size_t internalizeSymbols(Module& module, const std::vector<std::string>& exports) {
+  const std::set<std::string> preserved(exports.begin(), exports.end());
+  std::set<std::string> known;
+  for (const auto& function : module.functions()) known.insert(function->name());
+  for (const auto& global : module.globals()) known.insert(global->name());
+  for (const auto& name : preserved)
+    if (!known.count(name)) throw std::invalid_argument("exported symbol is absent from module: " + name);
+  std::size_t changed = 0;
+  for (const auto& function : module.functions())
+    if (!function->isDeclaration() && !preserved.count(function->name())) changed += function->setLinkage(Linkage::Internal);
+  for (const auto& global : module.globals())
+    if (!preserved.count(global->name())) changed += global->setLinkage(Linkage::Internal);
+  return changed;
 }
 } // namespace nvc::middle

@@ -4,6 +4,7 @@
 
 #include <string>
 #include <string_view>
+#include <optional>
 #include <vector>
 
 namespace nvc::middle {
@@ -32,12 +33,15 @@ public:
   // Accepts the recorded name with or without one leading '-'.
   // Retained-but-unimplemented and unknown names are both explicitly rejected.
   void add(std::string_view name);
+  // A complete, explicit export set is mandatory for internalize; empty is deliberate.
+  void setExportedSymbols(std::vector<std::string> symbols) { exports_ = std::move(symbols); }
   PipelineResult run(ir::Module& module) const;
   static const std::vector<std::string_view>& retainedNames();
   static const std::vector<std::string_view>& implementedNames();
 
 private:
   std::vector<std::string> pipeline_;
+  std::optional<std::vector<std::string>> exports_;
 };
 
 } // namespace nvc::middle
