@@ -1,0 +1,4 @@
+# Upstream LLVM fixtures are copied verbatim and their SHA256 is pinned.
+# Preserve original whitespace instead of rewriting imported sources.
+* -whitespace
+llvm18/* -whitespace

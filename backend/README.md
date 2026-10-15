@@ -30,6 +30,12 @@ backend/build/nova-llvm-backend -i input.ll -o input.s --emit asm
 
 To inspect generated relocations: `readelf -r input.o` and `objdump -dr input.o`.
 
+## Additional IR regression coverage
+
+The test suite now includes **12 unmodified `.ll` files from LLVM 18.1.8's official X86 CodeGen regression tests** (10 supported-target positive cases and 2 expected triple rejections). For supported files, it emits ELF objects at codegen levels 0–3 and assembly. A separate suite compiles **15 diverse C programs into LLVM 18 IR at both `-O0` and `-O2`**, then feeds that IR to the Nova backend, links via LLD, and checks the executed result (**30 runs**). All official IR files are checked in so testing is offline and reproducible.
+
+These tests do not execute the upstream `lit/FileCheck` assembly patterns or prove Nova-specific lowering/ABI correctness. See [test provenance and license](tests/upstream/README.md) and [detailed Chinese test report](docs/testing.zh-CN.md).
+
 ## Integration contract
 
 - **Target**: `x86_64-unknown-linux-gnu`, static relocation model, small code model.

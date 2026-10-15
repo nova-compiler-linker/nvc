@@ -31,4 +31,10 @@ if(BUILD_TESTING)
   add_test(NAME nova-backend-smoke
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_backend.py
             $<TARGET_FILE:nova-llvm-backend>)
+  add_test(NAME nova-backend-upstream-llvm18
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_upstream_llvm18.py
+            $<TARGET_FILE:nova-llvm-backend>)
+  add_test(NAME nova-backend-executable-ir
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_programs.py
+            $<TARGET_FILE:nova-llvm-backend>)
 endif()

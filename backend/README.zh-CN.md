@@ -53,6 +53,14 @@ backend/build/nova-llvm-backend -i input.ll -o input.o --opt 2
 
 详细规范请见：[后端集成接口约定（中文）](docs/interface.zh-CN.md)；[English](docs/interface.md)。
 
+## LLVM IR 回归测试
+
+除基础冒烟测试外，现已包含来自 **LLVM 18.1.8 官方 CodeGen 测试库的 12 份真实 `.ll` 文件**（其中 10 份属于所支持的 x86-64 目标，2 份验证错误平台拒绝），以及 **15 类程序 × 2 个 LLVM IR 优化级别的 30 次实际链接运行**。
+
+执行 `ctest --test-dir backend/build --output-on-failure -V` 即可运行全部测试，官方样例已包含在仓库中，测试不需要联网。
+
+详见：[LLVM IR 测试报告与覆盖范围（中文）](docs/testing.zh-CN.md)。
+
 ## 后续集成
 
 后续的统一 `nvc` 驱动可以调用该独立后端程序，也可以把其代码生成逻辑抽取到后端接口中。目前 `main` 分支尚未包含统一编译器驱动；接入时应与前中端负责人协调，避免重复实现命令行参数解析或目标平台配置。
