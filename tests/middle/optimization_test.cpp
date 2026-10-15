@@ -786,6 +786,25 @@ void globaloptMutableEscapedAndVolatile() {
     CHECK(!run(f.module, "globalopt").changed && print(f.module) == before);
   }
 }
+void deadargelimSignatureAndEvaluation() {
+  Fixture f;
+  auto& effect = f.module.addFunction("effect", f.i32, {}, true);
+  auto& callee = f.module.addFunction("callee", f.i32, {&f.i32, &f.i32, &f.i32}, false, Linkage::Internal);
+  auto& caller = f.module.addFunction("entry", f.i32, {&f.i32});
+  Builder b(callee.addBlock()); b.ret(b.add(callee.argument(1), f.number(3)));
+  b.setInsertPoint(caller.addBlock()); auto& evaluated = b.call(effect, {});
+  b.ret(b.call(callee, {&evaluated, &caller.argument(0), &f.number(99)}));
+  std::size_t calls = 0; nvc::test::CallHandler handler;
+  handler = [&](const Function& function, const std::vector<std::uint64_t>& args) -> std::uint64_t {
+    if (!function.isDeclaration()) return execute(function, args, handler);
+    ++calls; return 7;
+  };
+  CHECK(execute(caller, {19}, handler) == 22 && calls == 1); calls = 0;
+  CHECK(run(f.module, "deadargelim").executions[0].changed_symbols == 2);
+  CHECK(callee.arguments().size() == 1 && callee.argument(0).index() == 0);
+  CHECK(execute(caller, {19}, handler) == 22 && calls == 1 && count(caller, Opcode::Call) == 2);
+  CHECK(caller.arguments().size() == 1 && !run(f.module, "deadargelim").changed);
+}
 } // namespace
 
 int main() {
@@ -829,7 +848,8 @@ int main() {
       {"inline evaluation order effects and public boundary", inlinePreservesEvaluationAndPublicCalls},
       {"tailcallelim state and observable call sequence", tailRecursionStateAndEffects},
       {"globalopt readonly storage and public identity", globaloptReadonlyAndPublicIdentity},
-      {"globalopt mutable escaped volatile preservation", globaloptMutableEscapedAndVolatile}};
+      {"globalopt mutable escaped volatile preservation", globaloptMutableEscapedAndVolatile},
+      {"deadargelim signature and argument effects", deadargelimSignatureAndEvaluation}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

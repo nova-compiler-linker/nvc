@@ -163,4 +163,20 @@ std::size_t eliminateTailRecursion(Function& function) {
   }
   return tails.size();
 }
+std::size_t eliminateDeadArguments(Module& module, ModuleAnalysisManager& analyses) {
+  std::size_t removed = 0;
+  while (true) {
+    const auto graph = analyses.callGraph();
+    std::vector<std::pair<Function*, std::vector<std::size_t>>> plans;
+    for (const auto& function : module.functions()) {
+      if (function->isDeclaration() || graph->node(*function).external_caller) continue;
+      std::vector<std::size_t> indices;
+      for (const auto& argument : function->arguments())
+        if (argument->uses().empty()) indices.push_back(argument->index());
+      if (!indices.empty()) plans.push_back({function.get(), std::move(indices)});
+    }
+    if (plans.empty()) return removed;
+    for (const auto& plan : plans) { plan.first->eraseUnusedArguments(plan.second); removed += plan.second.size(); }
+  }
+}
 } // namespace nvc::middle

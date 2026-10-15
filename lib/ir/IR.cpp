@@ -177,6 +177,18 @@ void Instruction::setIncoming(const std::vector<std::pair<Value*, BasicBlock*>>&
   }
   operands_.swap(replacement);
 }
+void Instruction::setCallArguments(const std::vector<Value*>& arguments) {
+  require(opcode_ == Opcode::Call && operand(0).kind() == ValueKind::Function, "direct call required");
+  auto& callee = static_cast<Function&>(operand(0));
+  require(arguments.size() == callee.arguments().size(), "updated call arity mismatch");
+  for (std::size_t i = 0; i < arguments.size(); ++i)
+    require(arguments[i] && &arguments[i]->type() == &callee.argument(i).type(), "updated call type mismatch");
+  std::vector<std::unique_ptr<Use>> replacement;
+  replacement.reserve(arguments.size() + 1);
+  replacement.push_back(std::unique_ptr<Use>(new Use(*this, callee)));
+  for (auto* argument : arguments) replacement.push_back(std::unique_ptr<Use>(new Use(*this, *argument)));
+  operands_.swap(replacement);
+}
 
 BasicBlock::BasicBlock(Function& function)
     : Value(function.type().context().labelType(), ValueKind::BasicBlock), function_(function) {}
@@ -316,6 +328,27 @@ void Function::eraseBlocks(const std::vector<BasicBlock*>& blocks) {
   blocks_.erase(std::remove_if(blocks_.begin(), blocks_.end(),
                               [&](const auto& item) { return removed.count(item.get()) != 0; }), blocks_.end());
   if (!blocks.empty()) noteMutation(true);
+}
+void Function::eraseUnusedArguments(const std::vector<std::size_t>& indices) {
+  require(!declaration_ && linkage_ == Linkage::Internal, "cannot change an external function signature");
+  const std::set<std::size_t> removed(indices.begin(), indices.end());
+  require(removed.size() == indices.size(), "duplicate removed argument index");
+  for (auto index : removed)
+    require(index < arguments_.size() && arguments_[index]->uses().empty(), "argument is used or out of range");
+  std::vector<std::pair<Instruction*, std::vector<Value*>>> calls;
+  for (const auto* use : uses()) {
+    auto& user = use->user();
+    require(user.opcode() == Opcode::Call && &user.operandUse(0) == use, "function address escapes");
+    std::vector<Value*> actuals;
+    for (std::size_t i = 0; i < arguments_.size(); ++i)
+      if (!removed.count(i)) actuals.push_back(&user.operand(i + 1));
+    calls.push_back({&user, std::move(actuals)});
+  }
+  arguments_.erase(std::remove_if(arguments_.begin(), arguments_.end(),
+                                 [&](const auto& argument) { return removed.count(argument->index()) != 0; }), arguments_.end());
+  for (std::size_t i = 0; i < arguments_.size(); ++i) arguments_[i]->index_ = i;
+  if (!indices.empty()) noteMutation(false);
+  for (const auto& call : calls) call.first->setCallArguments(call.second);
 }
 
 Module::Module(Context& context, std::string name, TargetDescription target)

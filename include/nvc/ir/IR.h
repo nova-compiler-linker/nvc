@@ -148,6 +148,7 @@ public:
   void setOperand(std::size_t index, Value& value);
   void addIncoming(Value& value, BasicBlock& predecessor);
   void setIncoming(const std::vector<std::pair<Value*, BasicBlock*>>& incoming);
+  void setCallArguments(const std::vector<Value*>& arguments);
 
 private:
   friend class Builder;
@@ -242,6 +243,7 @@ public:
   // All users of a removed value must also belong to this set.
   void eraseInstructions(const std::vector<Instruction*>& instructions);
   void eraseBlocks(const std::vector<BasicBlock*>& blocks);
+  void eraseUnusedArguments(const std::vector<std::size_t>& indices);
 
 private:
   friend class Module;

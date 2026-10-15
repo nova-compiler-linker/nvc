@@ -35,7 +35,7 @@ const std::vector<std::string_view>& PassManager::implementedNames() {
   static const std::vector<std::string_view> names{
       "verify", "domtree", "mem2reg", "dce", "adce", "globaldce", "strip-dead-prototypes",
       "basic-aa", "memdep", "dse", "sroa", "postdomtree", "loops", "loop-simplify", "loop-rotate",
-      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline", "tailcallelim", "globalopt"};
+      "scalar-evolution", "da", "licm", "indvars", "loop-unroll", "instcombine", "simplifycfg", "sccp", "gvn", "reassociate", "basiccg", "function-attrs", "ipsccp", "inline", "tailcallelim", "globalopt", "deadargelim"};
   return names;
 }
 void PassManager::add(std::string_view name) {
@@ -59,6 +59,9 @@ PipelineResult PassManager::run(ir::Module& module) const {
     execution.name = name;
     if (name == "verify") {
       requireVerified(module, "verify");
+    } else if (name == "deadargelim") {
+      execution.changed_symbols = eliminateDeadArguments(module, module_analyses);
+      execution.changed = execution.changed_symbols != 0;
     } else if (name == "globalopt") {
       const auto before = module.globals().size(); execution.changed_symbols = optimizeGlobals(module);
       execution.removed_globals = before - module.globals().size(); execution.changed = execution.changed_symbols != 0;

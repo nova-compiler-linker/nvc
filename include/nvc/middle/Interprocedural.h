@@ -9,4 +9,5 @@ std::size_t propagateInterproceduralConstants(ir::Module& module, FunctionAnalys
                                              ModuleAnalysisManager& modules);
 std::size_t inlineSmallFunctions(ir::Module& module, ModuleAnalysisManager& analyses);
 std::size_t eliminateTailRecursion(ir::Function& function);
+std::size_t eliminateDeadArguments(ir::Module& module, ModuleAnalysisManager& analyses);
 } // namespace nvc::middle
