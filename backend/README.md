@@ -34,7 +34,7 @@ To inspect generated relocations: `readelf -r input.o` and `objdump -dr input.o`
 
 The test suite now includes **12 unmodified `.ll` files from LLVM 18.1.8's official X86 CodeGen regression tests** (10 supported-target positive cases and 2 expected triple rejections). For supported files, it emits ELF objects at codegen levels 0–3 and assembly. A separate suite compiles **15 diverse C programs into LLVM 18 IR at both `-O0` and `-O2`**, then feeds that IR to the Nova backend, links via LLD, and checks the executed result (**30 runs**). All official IR files are checked in so testing is offline and reproducible.
 
-These tests do not execute the upstream `lit/FileCheck` assembly patterns or prove Nova-specific lowering/ABI correctness. See [test provenance and license](tests/upstream/README.md) and [detailed Chinese test report](docs/testing.zh-CN.md).
+The suite also includes 18 CLI smoke/error-handling checks, 20 `llc-18` differential comparisons of ELF format and exported symbols, and an in-process `llvm::Module` API execution test. These tests do not execute the upstream `lit/FileCheck` assembly patterns, compare all target-file bytes, or prove Nova-specific lowering/ABI correctness. See [test provenance and license](tests/upstream/README.md) and [detailed Chinese test report](docs/testing.zh-CN.md).
 
 ## Integration contract
 
@@ -54,7 +54,7 @@ These tests do not execute the upstream `lit/FileCheck` assembly patterns or pro
 - **Optimizations**: `--opt 0..3` adjusts LLVM **codegen** optimization only;
   IR optimizations belong to the middle-end and are not rerun here.
 
-See [interface agreement](docs/interface.md).
+See [interface agreement](docs/interface.md) and [integration guide for file and in-process APIs](docs/integration.md) ([中文](docs/integration.zh-CN.md)). Codegen is now exposed through the reusable `nova_backend_codegen` static library (`include/nova/backend/CodeGen.h`, `src/CodeGen.cpp`), while `src/main.cpp` is a thin CLI. The [in-process example](examples/inprocess.cpp) is built and tested.
 
 ## Planned integration
 

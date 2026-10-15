@@ -1,5 +1,7 @@
 # Nova backend integration contract (draft v0.1)
 
+See [file and in-process integration guide](integration.md) ([中文](integration.zh-CN.md)).
+
 Documentation: [English](interface.md) | [简体中文](interface.zh-CN.md)
 
 ## Frozen for the first milestone

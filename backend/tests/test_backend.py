@@ -176,6 +176,71 @@ define i32 @main() { ret i32 0 }
         result = self.run_backend(src, self.path("bad_layout.o"), success=False)
         self.assertIn("DataLayout", result.stderr)
 
+    def test_bad_input_preserves_existing_output(self):
+        bad = self.ir("bad.ll", "this is not llvm ir\n")
+        dest = self.path("existing.o")
+        dest.write_bytes(b"previous-correct-object")
+        result = subprocess.run([str(BACKEND), "-i", str(bad), "-o", str(dest)],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(dest.read_bytes(), b"previous-correct-object")
+        self.assertFalse(list(self.root.glob("existing.o.tmp-*")))
+
+    def test_layout_mismatch_preserves_existing_output(self):
+        bad = self.ir("mismatched.ll", '''
+target datalayout = "e-p:32:32"
+define i32 @main() { ret i32 0 }
+''')
+        dest = self.path("existing.o")
+        dest.write_bytes(b"previous-correct-object")
+        result = subprocess.run([str(BACKEND), "-i", str(bad), "-o", str(dest)],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DataLayout", result.stderr)
+        self.assertEqual(dest.read_bytes(), b"previous-correct-object")
+        self.assertFalse(list(self.root.glob("existing.o.tmp-*")))
+
+    def test_existing_output_replaced_on_success(self):
+        src = self.ir("good.ll", "define i32 @main() { ret i32 42 }\n")
+        dest = self.path("existing.o")
+        dest.write_bytes(b"old-data")
+        self.run_backend(src, dest)
+        self.assertEqual(dest.read_bytes()[:4], b"\x7fELF")
+        self.assertFalse(list(self.root.glob("existing.o.tmp-*")))
+
+    def test_input_output_hardlink_alias_rejected(self):
+        src = self.ir("valid.ll", "define i32 @main() { ret i32 42 }\n")
+        alias = self.path("alias.o")
+        os.link(src, alias)
+        original = src.read_bytes()
+        result = subprocess.run([str(BACKEND), "-i", str(src), "-o", str(alias)],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("same file", result.stderr)
+        self.assertEqual(src.read_bytes(), original)
+
+    def test_input_output_symlink_alias_rejected(self):
+        src = self.ir("valid.ll", "define i32 @main() { ret i32 42 }\n")
+        alias = self.path("alias.o")
+        alias.symlink_to(src)
+        result = subprocess.run([str(BACKEND), "-i", str(src), "-o", str(alias)],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("same file", result.stderr)
+        self.assertTrue(alias.is_symlink())
+
+    def test_missing_output_directory_rejected(self):
+        src = self.ir("valid.ll", "define i32 @main() { ret i32 42 }\n")
+        obj = self.path("nonexistent-dir") / "main.o"
+        result = self.run_backend(src, obj, success=False)
+        self.assertIn("temporary file", result.stderr)
+
+    def test_invalid_opt_does_not_create_output(self):
+        src = self.ir("valid.ll", "define i32 @main() { ret i32 42 }\n")
+        output = self.path("bad.o")
+        result = self.run_backend(src, output, "--opt", "9", success=False)
+        self.assertIn("--opt must", result.stderr)
+
     def test_bitcode_input(self):
         assembler = tool("llvm-as-18")
         if not assembler:

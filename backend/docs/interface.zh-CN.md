@@ -51,4 +51,6 @@
 
 当前自动化测试还包含虚函数表形式的间接调用、原生 Runtime 符号链接等场景。它们证明后端能够处理相应的底层 LLVM IR 和链接流程，但**不等同于完整实现了 Nova 的继承、运行时或异步语言语义**。
 
+两种对接方案：[LLVM IR 文件交接与内存模块 C++ API](integration.zh-CN.md)。
+
 返回：[后端使用说明（中文）](../README.zh-CN.md) | [English](../README.md)。

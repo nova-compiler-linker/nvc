@@ -53,9 +53,11 @@ backend/build/nova-llvm-backend -i input.ll -o input.o --opt 2
 
 详细规范请见：[后端集成接口约定（中文）](docs/interface.zh-CN.md)；[English](docs/interface.md)。
 
+**中端开发者请阅读**：[中后端两种对接方案（文件 + 内存 API）](docs/integration.zh-CN.md)（[English](docs/integration.md)）。现在代码生成逻辑已拆分为可复用静态库 `nova_backend_codegen`（`include/nova/backend/CodeGen.h`、`src/CodeGen.cpp`），`src/main.cpp` 只负责命令行。两种调用方式共用后端核心。
+
 ## LLVM IR 回归测试
 
-除基础冒烟测试外，现已包含来自 **LLVM 18.1.8 官方 CodeGen 测试库的 12 份真实 `.ll` 文件**（其中 10 份属于所支持的 x86-64 目标，2 份验证错误平台拒绝），以及 **15 类程序 × 2 个 LLVM IR 优化级别的 30 次实际链接运行**。
+现有 **18 项后端冒烟和错误处理测试**、来自 **LLVM 18.1.8 官方 CodeGen 测试库的 12 份真实 `.ll` 文件**（10 份 x86-64 适配、2 份验证平台拒绝）、**15 类程序 × 2 个 IR 优化级别的 30 次实际链接运行**，并增加 **20 组 LLVM `llc-18` 目标文件格式/导出符号差分测试**和 **内存 API 实际链接执行测试**。
 
 执行 `ctest --test-dir backend/build --output-on-failure -V` 即可运行全部测试，官方样例已包含在仓库中，测试不需要联网。
 
