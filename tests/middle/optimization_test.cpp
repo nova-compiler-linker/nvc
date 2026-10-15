@@ -115,6 +115,42 @@ void eraseClosedSetRejectsLiveUsers() {
   try { fn.eraseInstructions({&a}); } catch (const std::invalid_argument&) { rejected = true; }
   CHECK(rejected && print(f.module) == before);
 }
+void globalDceVisibilityAndRecursion() {
+  Fixture f;
+  auto& entry = f.module.addFunction("public", f.i32, {});
+  auto& kept = f.module.addFunction("called", f.i32, {}, false, Linkage::Internal);
+  auto& self = f.module.addFunction("self", f.i32, {}, false, Linkage::Internal);
+  auto& first = f.module.addFunction("first", f.i32, {}, false, Linkage::Internal);
+  auto& second = f.module.addFunction("second", f.i32, {}, false, Linkage::Internal);
+  Builder b(entry.addBlock()); b.ret(b.call(kept, {}));
+  b.setInsertPoint(kept.addBlock()); b.ret(f.number(42));
+  b.setInsertPoint(self.addBlock()); b.ret(b.call(self, {}));
+  b.setInsertPoint(first.addBlock()); b.ret(b.call(second, {}));
+  b.setInsertPoint(second.addBlock()); b.ret(b.call(first, {}));
+  CHECK(print(f.module).find("define internal i32") != std::string::npos);
+  CHECK(run(f.module, "globaldce").executions[0].removed_functions == 3);
+  CHECK(f.module.functions().size() == 2 && kept.uses().size() == 1);
+  CHECK(!run(f.module, "globaldce").changed);
+}
+void globalDceEscapedAddress() {
+  Fixture f;
+  auto& entry = f.module.addFunction("address", f.context.pointerType(), {});
+  auto& exposed = f.module.addFunction("exposed", f.i32, {}, false, Linkage::Internal);
+  Builder b(entry.addBlock()); b.ret(exposed);
+  b.setInsertPoint(exposed.addBlock()); b.ret(f.number(7));
+  CHECK(!run(f.module, "globaldce").changed);
+  CHECK(f.module.functions().size() == 2);
+}
+void stripUnusedPrototypes() {
+  Fixture f;
+  f.module.addFunction("unused", f.i32, {}, true);
+  auto& used = f.module.addFunction("used", f.i32, {}, true);
+  auto& definition = f.module.addFunction("definition", f.i32, {});
+  Builder b(definition.addBlock()); b.ret(b.call(used, {}));
+  CHECK(run(f.module, "strip-dead-prototypes").executions[0].removed_functions == 1);
+  CHECK(f.module.functions().size() == 2);
+  CHECK(!run(f.module, "strip-dead-prototypes").changed);
+}
 } // namespace
 
 int main() {
@@ -123,7 +159,10 @@ int main() {
       {"dce observable effects", dceEffects},
       {"dce live phis and control", dcePreservesLivePhiAndControl},
       {"adce dead cycles and observable infinite loops", adceDeadCycles},
-      {"closed erase set keeps live users", eraseClosedSetRejectsLiveUsers}};
+      {"closed erase set keeps live users", eraseClosedSetRejectsLiveUsers},
+      {"globaldce visibility and recursion", globalDceVisibilityAndRecursion},
+      {"globaldce function address exposure", globalDceEscapedAddress},
+      {"unused external prototypes", stripUnusedPrototypes}};
   for (const auto& test : tests) {
     try { test.second(); }
     catch (const std::exception& error) {

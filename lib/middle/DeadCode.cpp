@@ -65,4 +65,33 @@ std::size_t eliminateAggressiveDeadCode(Function& function) {
   return removed.size();
 }
 
+std::size_t eliminateGlobalDeadCode(Module& module) {
+  std::set<const Function*> live;
+  std::vector<const Function*> work;
+  for (const auto& function : module.functions())
+    if (function->linkage() == Linkage::External) work.push_back(function.get());
+  while (!work.empty()) {
+    const auto* function = work.back();
+    work.pop_back();
+    if (!live.insert(function).second) continue;
+    for (const auto& block : function->blocks())
+      for (const auto& instruction : block->instructions())
+        for (std::size_t i = 0; i < instruction->operandCount(); ++i)
+          if (instruction->operand(i).kind() == ValueKind::Function)
+            work.push_back(static_cast<const Function*>(&instruction->operand(i)));
+  }
+  std::vector<Function*> removed;
+  for (const auto& function : module.functions())
+    if (!live.count(function.get())) removed.push_back(function.get());
+  module.eraseFunctions(removed);
+  return removed.size();
+}
+std::size_t stripDeadPrototypes(Module& module) {
+  std::vector<Function*> removed;
+  for (const auto& function : module.functions())
+    if (function->isDeclaration() && function->uses().empty()) removed.push_back(function.get());
+  module.eraseFunctions(removed);
+  return removed.size();
+}
+
 } // namespace nvc::middle

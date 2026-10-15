@@ -41,6 +41,7 @@ public:
   explicit FunctionAnalysisManager(ir::Module& module) : module_(module) {}
   std::shared_ptr<const DominatorTree> dominatorTree(ir::Function& function);
   void invalidate(ir::Function& function, bool preserves_cfg);
+  void clear() { dominators_.clear(); build_counts_.clear(); }
   std::size_t dominatorBuildCount(const ir::Function& function) const;
 
 private:

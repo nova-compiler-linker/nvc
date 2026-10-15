@@ -160,6 +160,7 @@ std::string print(const Module& module) {
     output << "target triple = " << quote(module.target().triple) << "\n";
   for (const auto& function : module.functions()) {
     output << "\n" << (function->isDeclaration() ? "declare " : "define ")
+           << (function->linkage() == Linkage::Internal ? "internal " : "")
            << typeText(function->returnType()) << " @" << quote(function->name()) << "(";
     for (std::size_t i = 0; i < function->arguments().size(); ++i) {
       if (i) output << ", ";

@@ -154,9 +154,9 @@ void BasicBlock::erase(Instruction& instruction) {
 }
 
 Function::Function(Module& module, std::string name, const Type& result,
-                   const std::vector<const Type*>& parameters, bool declaration)
+                   const std::vector<const Type*>& parameters, bool declaration, Linkage linkage)
     : Value(module.context().pointerType(), ValueKind::Function), module_(module),
-      name_(std::move(name)), return_type_(result), declaration_(declaration) {
+      name_(std::move(name)), return_type_(result), declaration_(declaration), linkage_(linkage) {
   for (auto* type : parameters)
     arguments_.push_back(std::unique_ptr<Argument>(new Argument(*type, *this, arguments_.size())));
 }
@@ -194,7 +194,9 @@ Module::~Module() {
 }
 
 Function& Module::addFunction(std::string name, const Type& result,
-                             const std::vector<const Type*>& parameters, bool declaration) {
+                             const std::vector<const Type*>& parameters, bool declaration,
+                             Linkage linkage) {
+  require(!declaration || linkage == Linkage::External, "internal function requires a definition");
   require(!name.empty(), "function name must not be empty");
   require(std::none_of(functions_.begin(), functions_.end(),
                        [&](const auto& item) { return item->name() == name; }),
@@ -207,8 +209,24 @@ Function& Module::addFunction(std::string name, const Type& result,
     require(type->isFirstClass(), "invalid function parameter type");
   }
   functions_.push_back(std::unique_ptr<Function>(
-      new Function(*this, std::move(name), result, parameters, declaration)));
+      new Function(*this, std::move(name), result, parameters, declaration, linkage)));
   return *functions_.back();
+}
+void Module::eraseFunctions(const std::vector<Function*>& functions) {
+  const std::set<Function*> removed(functions.begin(), functions.end());
+  require(removed.size() == functions.size(), "duplicate function in erase set");
+  for (const auto* function : functions) {
+    require(function && &function->module() == this, "function is in another module");
+    for (const auto* use : function->uses())
+      require(removed.count(&use->user().block().function()) != 0,
+              "function erase set has external live users");
+  }
+  for (const auto* function : functions)
+    for (const auto& block : function->blocks())
+      for (const auto& instruction : block->instructions()) instruction->dropReferences();
+  functions_.erase(std::remove_if(functions_.begin(), functions_.end(),
+                                [&](const auto& item) { return removed.count(item.get()) != 0; }),
+                   functions_.end());
 }
 
 Instruction& Builder::emit(const Type& type, Opcode opcode, const std::vector<Value*>& operands,

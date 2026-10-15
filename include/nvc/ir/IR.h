@@ -175,12 +175,15 @@ private:
   std::vector<std::unique_ptr<Instruction>> instructions_;
 };
 
+enum class Linkage { External, Internal };
+
 class Function final : public Value {
 public:
   Module& module() const noexcept { return module_; }
   const std::string& name() const noexcept { return name_; }
   const Type& returnType() const noexcept { return return_type_; }
   bool isDeclaration() const noexcept { return declaration_; }
+  Linkage linkage() const noexcept { return linkage_; }
   std::uint64_t revision() const noexcept { return revision_; }
   std::uint64_t cfgRevision() const noexcept { return cfg_revision_; }
   const std::vector<std::unique_ptr<Argument>>& arguments() const noexcept {
@@ -199,11 +202,12 @@ private:
   friend class BasicBlock;
   void noteMutation(bool cfg) noexcept;
   Function(Module& module, std::string name, const Type& result,
-           const std::vector<const Type*>& parameters, bool declaration);
+           const std::vector<const Type*>& parameters, bool declaration, Linkage linkage);
   Module& module_;
   std::string name_;
   const Type& return_type_;
   bool declaration_;
+  Linkage linkage_;
   std::uint64_t revision_ = 0;
   std::uint64_t cfg_revision_ = 0;
   std::vector<std::unique_ptr<Argument>> arguments_;
@@ -228,7 +232,9 @@ public:
   const std::vector<std::unique_ptr<Function>>& functions() const noexcept { return functions_; }
   Function& addFunction(std::string name, const Type& result,
                         const std::vector<const Type*>& parameters,
-                        bool declaration = false);
+                        bool declaration = false, Linkage linkage = Linkage::External);
+  // Functions must form a closed set of symbol uses; recursion is supported.
+  void eraseFunctions(const std::vector<Function*>& functions);
 
 private:
   Context& context_;
