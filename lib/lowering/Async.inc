@@ -115,7 +115,7 @@ void Lowerer::lowerAsync(ast::DeclId id) {
     if (physical.kind() == TypeKind::Pointer || physical.isAggregate()) pointer_map.push_back(at);
     if (&physical == &arrayType()) pointer_map.push_back(at+8);
     auto& value = readAt(*frame_, at, physical);
-    if (v.binding == ast::BindingMode::Value) { auto& address = slot(physical); builder().store(value, address); slots_[p.value] = &address; }
+    if (v.binding == ast::BindingMode::Value) { auto& address = slot(physical); builder().store(value, address); slots_[p.value] = &address; if(!regions_.empty())(void)rt("region_bind",context().voidType(),{regions_.back(),&address}); }
     else {slots_[p.value]=&value;borrow_handles_.insert(&value);}
   }
   (void)emit(*f.body);

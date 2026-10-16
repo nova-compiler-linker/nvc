@@ -1,5 +1,7 @@
 #include "nvc/lowering/Lowering.h"
 #include <sstream>
+#include <iomanip>
+#include "nvc/ir/Printer.h"
 #include <stdexcept>
 
 namespace nvc::lowering {
@@ -17,9 +19,12 @@ std::string quote(const std::string& value) {
 std::string emitBackendManifest(const LoweredModule& result) {
   if(!result.module)throw std::invalid_argument("manifest requires an owned IR module");
   const auto& module=*result.module;std::ostringstream out;
+  std::uint64_t fingerprint=14695981039346656037ULL;
+  for(unsigned char byte:ir::print(module)){fingerprint^=byte;fingerprint*=1099511628211ULL;}
+  std::ostringstream hash;hash<<std::hex<<std::setw(16)<<std::setfill('0')<<fingerprint;
   out<<"{\"schema\":1,\"llvm_ir_version\":18,\"semantic_baseline\":"<<quote(semanticBaseline)
      <<",\"runtime_abi\":"<<quote(result.runtime_abi)<<",\"target\":"<<quote(module.target().triple)
-     <<",\"data_layout\":"<<quote(module.target().data_layout)<<",\"runtime_requirements\":[";
+     <<",\"ir_fingerprint_fnv1a64\":"<<quote(hash.str())<<",\"data_layout\":"<<quote(module.target().data_layout)<<",\"runtime_requirements\":[";
   bool first=true;
   for(const auto& requirement:result.requirements) {
     bool used=false;for(const auto& function:module.functions())if(function->name()==requirement.symbol&&function->isDeclaration())used=true;
@@ -29,6 +34,14 @@ std::string emitBackendManifest(const LoweredModule& result) {
   }
   out<<"],\"exports\":[";first=true;
   for(const auto& symbol:result.exports){if(!first)out<<',';first=false;out<<"{\"declaration\":"<<symbol.declaration<<",\"symbol\":"<<quote(symbol.symbol)<<",\"signature\":"<<quote(symbol.signature)<<'}';}
+  out<<"],\"imports\":[";first=true;
+  for(const auto& symbol:result.imports) {
+    bool present=false;
+    for(const auto& function:module.functions())if(function->name()==symbol.symbol&&function->isDeclaration())present=true;
+    for(const auto& global:module.globals())if(global->name()==symbol.symbol&&!global->hasInitializer())present=true;
+    if(!present)continue;if(!first)out<<',';first=false;
+    out<<"{\"declaration\":"<<symbol.declaration<<",\"symbol\":"<<quote(symbol.symbol)<<",\"signature\":"<<quote(symbol.signature)<<'}';
+  }
   out<<"],\"classes\":[";first=true;
   for(const auto& c:result.classes) {
     if(!first)out<<',';first=false;

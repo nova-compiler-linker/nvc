@@ -6,7 +6,7 @@ cd "$root_dir"
 target=${1:-nvc-mem2reg-demo}
 if [ "$#" -gt 0 ]; then shift; fi
 case "$target" in
-  nvc-ir-demo|nvc-mem2reg-demo|nvc-pass-demo|nvc-ir-tests|nvc-pass-tests|nvc-optimization-tests) ;;
+  nvc-ir-demo|nvc-mem2reg-demo|nvc-pass-demo|nvc-ir-tests|nvc-pass-tests|nvc-optimization-tests|nvc-lower-demo|nvc-lowering-tests|nvc-middle-bench) ;;
   *) echo 'Expected a middle-end demo or test executable' >&2; exit 2 ;;
 esac
 

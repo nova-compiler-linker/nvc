@@ -26,6 +26,7 @@ Lowerer::Constant Lowerer::evaluateConstant(ast::ExprId id) {
     [&](const ast::ReadExpr& n) -> Constant { return evaluateConstant(n.place); },
     [&](const ast::UnaryExpr& n) -> Constant {
       auto value=evaluateConstant(n.operand);
+      if(!sameType(value.type,e.info.type) || (n.op==ast::UnaryOp::Not ? !builtin(value.type,ast::BuiltinKind::Bool) : !builtin(value.type,ast::BuiltinKind::Int)&&!builtin(value.type,ast::BuiltinKind::Float)))fail("lowering_invalid_ast","invalid constant unary types");
       if(auto* f=std::get_if<double>(&value.value)) { if(n.op==ast::UnaryOp::Not)fail("lowering_invalid_ast","not requires bool"); return {e.info.type,n.op==ast::UnaryOp::Negate ? -*f : *f}; }
       auto i=std::get<std::int64_t>(value.value);
       return integer_result(n.op==ast::UnaryOp::Not ? !i : n.op==ast::UnaryOp::Negate ? -i : i);
@@ -45,6 +46,12 @@ Lowerer::Constant Lowerer::evaluateConstant(ast::ExprId id) {
       fail("lowering_invalid_ast","nonconstant class conversion in constant initializer");
     },
     [&](const ast::BinaryExpr& n) -> Constant {
+      const auto operand_type=expression(n.left).info.type;
+      const bool comparison=n.op>=ast::BinaryOp::Less && n.op<=ast::BinaryOp::NotEqual;
+      const bool logical=n.op>=ast::BinaryOp::And && n.op<=ast::BinaryOp::Xor;
+      if(!sameType(operand_type,expression(n.right).info.type) || (comparison ? !builtin(e.info.type,ast::BuiltinKind::Bool) : !sameType(operand_type,e.info.type)))fail("lowering_invalid_ast","constant binary type mismatch");
+      if(logical ? !builtin(operand_type,ast::BuiltinKind::Bool) : !comparison && !builtin(operand_type,ast::BuiltinKind::Int)&&!builtin(operand_type,ast::BuiltinKind::Float))fail("lowering_invalid_ast","invalid constant binary operands");
+      if(comparison && n.op!=ast::BinaryOp::Equal && n.op!=ast::BinaryOp::NotEqual && (builtin(operand_type,ast::BuiltinKind::String)||builtin(operand_type,ast::BuiltinKind::Bool)))fail("lowering_invalid_ast","constant ordering is not supported for this type");
       auto a=evaluateConstant(n.left);
       if(n.op==ast::BinaryOp::And && !std::get<std::int64_t>(a.value))return integer_result(0);
       if(n.op==ast::BinaryOp::Or && std::get<std::int64_t>(a.value))return integer_result(1);

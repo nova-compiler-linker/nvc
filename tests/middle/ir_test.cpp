@@ -322,6 +322,30 @@ void voidPointerAndDouble() {
   CHECK(text.find("ret double %arg0") != std::string::npos);
 }
 
+void extendedOperations() {
+  Fixture f;auto& fp=f.context.doubleType();
+  auto& function=f.module.addFunction("extended",f.i32(),{&fp});Builder b(function.addBlock());
+  auto& sum=b.binary(Opcode::FAdd,function.argument(0),f.context.floating(0));
+  auto& order=b.floatingCompare(FloatPredicate::ORD,sum,sum);
+  auto& cast=b.cast(Opcode::FPToSI,sum,f.i32());auto& selected=b.select(order,cast,f.integer(0));b.ret(selected);
+  valid(f.module);sum.setOperand(1,f.integer(2));CHECK(has(f.module,VerificationCode::TypeMismatch));
+  sum.setOperand(1,f.context.floating(0));valid(f.module);
+  cast.setOperand(0,f.integer(1));CHECK(has(f.module,VerificationCode::TypeMismatch));
+  rejects([&]{b.cast(Opcode::SExt,f.integer(1),f.i8());});
+}
+void callExtensionAndDataOwnership() {
+  Fixture f;auto& target=f.module.addFunction("byte",f.i8(),{&f.i8()},true);
+  target.setReturnZeroExtend(true);target.argument(0).setZeroExtend(true);
+  auto& entry=f.module.addFunction("entry",f.i8(),{});Builder b(entry.addBlock());
+  auto& call=b.call(target,{&f.context.integer(f.i8(),255)});b.ret(call);valid(f.module);
+  CHECK(print(f.module).find("call zeroext i8 @\"byte\"(i8 zeroext -1)")!=std::string::npos);
+  target.argument(0).setZeroExtend(false);CHECK(has(f.module,VerificationCode::TypeMismatch));
+  call.setCallABI(target);valid(f.module);
+  Context context;Module left(context,"left",{"x86_64-unknown-linux-gnu",""}),right(context,"right",{"x86_64-unknown-linux-gnu",""});
+  auto& foreign=left.addData("foreign","x");auto& fn=right.addFunction("read",context.intType(8),{});Builder r(fn.addBlock());r.ret(r.load(context.intType(8),foreign));
+  CHECK(has(right,VerificationCode::ForeignValue));
+}
+
 void entryAndPhiRules() {
   Fixture f;
   auto& function = f.module.addFunction("cycle", f.context.voidType(), {});
@@ -368,6 +392,8 @@ int main() {
       {"shared constants and teardown", sharedContextAndDestruction},
       {"integer text and escaping", integerPrintingAndEscaping},
       {"void, pointer and double signatures", voidPointerAndDouble},
+      {"extended operation verification", extendedOperations},
+      {"call extensions and data ownership", callExtensionAndDataOwnership},
       {"entry and phi rules", entryAndPhiRules},
       {"unreachable block", unreachableBlock},
   };

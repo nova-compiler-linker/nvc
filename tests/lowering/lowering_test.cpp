@@ -1,4 +1,5 @@
 #include "Fixture.h"
+#include "nvc/runtime/ABI.h"
 #include "nvc/ir/Verifier.h"
 #include "nvc/middle/PassManager.h"
 #include <filesystem>
@@ -16,7 +17,7 @@ std::string emit(Fixture& f, const std::string& name) {
   if(!result) { for(auto& d:result.error().diagnostics) std::cerr<<d.id<<": "<<d.message<<'\n'; throw std::runtime_error("lowering failed: "+name); }
   CHECK(nvc::ir::verify(*result.value().module).empty());
   auto text=emitBackendIR(*result.value().module); CHECK(text);
-  if(!output.empty()) { std::ofstream file(output/(name+".ll")); file<<text.value(); }
+  if(!output.empty()) { std::ofstream file(output/(name+".ll")); file<<text.value(); std::ofstream(output/(name+".json"))<<emitBackendManifest(result.value()); }
   // Every current pass must remain conservative on newly supported operations.
   nvc::middle::PassManager passes;
   for(auto name:nvc::middle::PassManager::retainedNames()) passes.add(name);
@@ -24,7 +25,7 @@ std::string emit(Fixture& f, const std::string& name) {
   for(const auto& function:result.value().module->functions()) if(!function->isDeclaration()&&function->linkage()==nvc::ir::Linkage::External) exports.push_back(function->name());
   passes.setExportedSymbols(exports); (void)passes.run(*result.value().module);
   auto optimized=emitBackendIR(*result.value().module); CHECK(optimized);
-  if(!output.empty()) { std::ofstream file(output/(name+".optimized.ll")); file<<optimized.value(); }
+  if(!output.empty()) { std::ofstream file(output/(name+".optimized.ll")); file<<optimized.value(); std::ofstream(output/(name+".optimized.json"))<<emitBackendManifest(result.value()); }
   return text.value();
 }
 void scalar() {
@@ -116,11 +117,13 @@ void ranges() {
   f.body(fn,{f.stmt(ast::DeclStmt{sum}),loop,f.ret(fn,f.read(sum))}); emit(f,"range");
   auto unset=f.options; unset.wide_range_induction=false; CHECK(!lower(f.unit,unset));
 }
+#include "Additional.inc"
 void rejections() {
   Fixture f; auto fn=f.function(); f.body(fn,{f.ret(fn,f.number(42))});
   auto duplicate=f.unit; duplicate.expressions[0].node.id=duplicate.declarations[0].node.id;
   CHECK(!lower(duplicate,f.options));
   auto bad=f.options; bad.target.triple=""; CHECK(!lower(f.unit,bad));
+  bad=f.options;bad.target.data_layout="E-p:32:32";CHECK(!lower(f.unit,bad));
   auto cycle=f.unit; cycle.scopes[0].parent=ast::ScopeId{1}; CHECK(!lower(cycle,f.options));
   auto unchecked=f.unit; unchecked.checks.definite_initialization=false; CHECK(!lower(unchecked,f.options));
   Fixture zero; auto z=zero.function(); zero.body(z,{zero.ret(z,zero.binary(ast::BinaryOp::Divide,zero.number(1),zero.number(0)))});
@@ -130,7 +133,7 @@ void rejections() {
 int main(int argc,char**argv) {
   try {
     if(argc==2) { output=argv[1]; std::filesystem::create_directories(output); }
-    scalar(); strings(); assignments(); arrays(); async(); objects(); generators(); ranges(); rejections();
-    std::cout<<"9 lowering groups passed\n";
+    scalar(); strings(); assignments(); arrays(); async(); objects(); generators(); ranges(); references(); views(); aggregateConstants(); arrayIteration(); taskExits(); taskLoopExits(); generatorChildren(); nativeBoundary(); borrowedGenerator(); builtinOutputs(); borrowJoin(); shortCircuit(); rejections();
+    std::cout<<"21 lowering groups passed\n";
   } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }

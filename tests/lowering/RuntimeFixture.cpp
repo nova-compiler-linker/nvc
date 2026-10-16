@@ -167,7 +167,9 @@ String __nova_rt_v1_format(const Argument* args,std::int32_t count) {
 void __nova_rt_v1_write(const Argument* args,std::int32_t count,std::int32_t newline) {
   auto text=format(args,count); std::fwrite(text.data(),1,text.size(),stdout); if(newline)std::fputc('\n',stdout);
 }
-void __nova_rt_v1_input(std::int32_t,void*) { std::abort(); } // no input tests use this stub
+void __nova_rt_v1_input(std::int32_t kind,void* destination) {
+  if(kind!=3)std::abort();const std::int32_t value=42;std::memcpy(destination,&value,4);
+} // Protocol-only test input, no parsing or production I/O.
 std::int32_t nvc_test_run(Task* task) {
   queue(task);
   for(std::size_t steps=0;!task->done && steps<100000;++steps) {

@@ -30,10 +30,10 @@ NVC 是 Nova 编译器。当前分支 `middle-end` 只承担中端工作，采�
 
 - 词法分析、语法解析、名字查找、重载选择、类型推导、访问权限、确定性初始化和静态借用检查等前端实现。
 - x86-64 指令选择、机器指令表示、寄存器分配、汇编/目标文件生成与链接。
-- 垃圾回收器、调度器、标准库、I/O、原生桥接及包管理器的实现。中端只消费已明确的接口，不偷偷实现替代运行时。
+- 垃圾回收器、调度器、标准库、I/O、原生桥接及包管理器的实现。中端按 nova-runtime-v1 定义并消费接口，不实现生产运行时；测试替身必须明确标注。
 - 改写语言规范、批准候选语法，或擅自固定尚未确认的目标 OS/profile。
 
-后端优先目标为 x86-64。目标三元组、数据布局和调用约定使用显式配置，不自动将宿主 ABI 当目标 ABI；目标 OS、对象文件格式与具体 profile 尚未确定，不擅自选定 Linux、Windows 或其他环境。`docs/spec/` 之外的文档统一采用这一目标约定。
+后端优先目标为 x86-64。已按后端分支接口提供显式选择的 `x86_64-unknown-linux-gnu` / ELF profile 和 `nova-runtime-v1`，详见 `docs/middle-end/lowering.md` 及 `runtime-abi-v1.md`。目标配置不得从宿主推断，其他 OS/profile 仍需单独设计和验收。LLVM 18 后端实际运行与较新 LLVM 工具的兼容检查分开报告。
 
 ## 中端—后端交付标准
 
@@ -57,11 +57,14 @@ NVC 是 Nova 编译器。当前分支 `middle-end` 只承担中端工作，采�
 ## 目录与实现边界
 
 - `include/nvc/ir/`、`lib/ir/`：独立于 Nova AST 的底层 IR。
-- `include/nvc/middle/`、`lib/middle/`：输入适配、lowering、分析和 Pass，不在此处实现前端。
+- `include/nvc/middle/`、`lib/middle/`：分析和 Pass。
+- `include/nvc/lowering/`、`lib/lowering/`：Typed AST 校验、语义 lowering、后端交付与主管线接入。
+- `include/nvc/runtime/ABI.h`：共享的 v1 物理协议声明，生产 Runtime 不在本分支实现。
 - `diagnostics/`：经明确授权独立实现的公共诊断模块，包含 UTF-8 源位置、错误注册、可替换语言包和输出器；前中后端通过调用方适配器接入，不修改其他团队接口。诊断核心只依赖 C++17 标准库，中端适配单独链接。
-- `tests/middle/`：中端结构、语义、诊断、Pass 与交接测试。
+- `tests/middle/`、`tests/lowering/`：IR、Pass、AST 合法性、语义行为与交付测试。
+- `benchmarks/`：先核对参考结果再计时的 Typed AST 内核；前端完成后增加真实 Nova 源码输入。
 - `tools/`：用于验证中端的独立驱动和开发检查，不冒充完整 Nova 编译器。
-- `docs/middle-end/`：单文件 AST 契约和已确认的 Pass 保留集；新架构设计待明确任务后再建立，避免同一主题的重复定义。
+- `docs/middle-end/`：单文件 AST 契约、Pass 保留集、实现/交付说明与 Runtime ABI。AST 结构只在契约定义，`TypedAST.h` 是可编译副本，必须通过 schema 一致性检查。
 
 未实现的特性必须清楚拒绝。底层 IR 的一条合法 add 不等于已经满足 Nova 的溢出 trap 语义；不能把 IR 示例声称为完整的 AST lowering 或语言支持。
 
