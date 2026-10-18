@@ -1,0 +1,30 @@
+// Define NVC_DIAGNOSTIC(symbol, level, category, group, format) before inclusion.
+NVC_DIAGNOSTIC(unhandled_exception, Error, "pipeline", "", "stage failed: %0")
+NVC_DIAGNOSTIC(external_failure, Error, "external", "", "%0")
+NVC_DIAGNOSTIC(error_limit, Fatal, "driver", "", "too many errors emitted, stopping now")
+NVC_DIAGNOSTIC(source_unavailable, Note, "source", "", "source coordinates do not match the registered buffer; source excerpt omitted")
+NVC_DIAGNOSTIC(ir_empty_definition, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_missing_terminator, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_terminator_position, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_operand_shape, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_type_mismatch, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_foreign_value, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_invalid_phi, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_not_dominated, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_use_def_mismatch, Error, "ir-verifier", "", "%0")
+NVC_DIAGNOSTIC(ir_entry_predecessor_category, Error, "ir-verifier", "", "%0")
+
+#define NVC_VERIFIER_MESSAGE(symbol, text) NVC_DIAGNOSTIC(symbol, Error, "ir-verifier", "", text)
+#include "nvc/diagnostics/VerifierMessages.def"
+#undef NVC_VERIFIER_MESSAGE
+
+NVC_DIAGNOSTIC(lowering_invalid_ast, Error, "lowering", "", "invalid Typed AST: %0")
+NVC_DIAGNOSTIC(lowering_runtime_abi, Error, "lowering", "", "missing or inconsistent Runtime ABI: %0")
+NVC_DIAGNOSTIC(lowering_target, Error, "lowering", "", "invalid backend target: %0")
+NVC_DIAGNOSTIC(lowering_pending, Error, "lowering", "", "unresolved specification/interface decision: %0")
+NVC_DIAGNOSTIC(lowering_capability, Error, "lowering", "", "unsupported lowering operation: %0")
+NVC_DIAGNOSTIC(lowering_capacity, Error, "lowering", "", "lowering capacity exceeded: %0")
+NVC_DIAGNOSTIC(lowering_invalid_ir, Error, "lowering", "", "lowering produced invalid IR: %0")
+NVC_DIAGNOSTIC(nova_integer_overflow, Error, "nova-runtime-check", "", "%0")
+NVC_DIAGNOSTIC(nova_zero_step, Error, "nova-runtime-check", "", "%0")
+NVC_DIAGNOSTIC(nova_conversion, Error, "nova-runtime-check", "", "%0")

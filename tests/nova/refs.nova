@@ -1,0 +1,34 @@
+# refs.nova — 引用绑定、可写/只读/调用期只读三形状、字符串切片与视图
+
+function bump(x: &int) -> void {
+    x = x + 1;
+}
+
+function show(s: &string const) -> void {
+    println("len {}", s.length());
+}
+
+function max_slot(a: &int, b: &int) -> &int {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+function main() -> int {
+    let n = 41;
+    bump(n);
+    show("literal binds to call-period view");
+    let &r = n;
+    r = r + 1;
+    println("n = {}", r);
+    let x = 7;
+    let y = 9;
+    let m = max_slot(x, y);
+    println("max = {}", m);
+    let s = "hello";
+    let v = s[0:2];
+    let &w = v[1:2];
+    println("byte {}", int(w[0]));
+    return 0;
+}

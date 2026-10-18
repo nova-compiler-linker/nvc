@@ -1,0 +1,17 @@
+NVC — The Nova compiler
+Copyright 2026 NVC contributors.
+
+Original project code, documentation, and the vector identity assets in
+assets/brand/svg are made available under the Apache License, Version 2.0.
+
+The vector identity is reconstructed from the Nova logo reference supplied
+for this project. The supplied raster reference is retained at
+assets/brand/reference/nova-original.png for design comparison; it is not
+a new authorship claim or a grant of rights in any third-party material.
+
+Third-party material retains its own notices and license terms. In particular,
+LLVM-derived test material is documented in backend/tests/upstream/README.md
+and backend/tests/upstream/LLVM-LICENSE.txt.
+
+Use of the Nova name or logo does not imply endorsement. This notice does
+not modify the Apache License or grant additional trademark rights.

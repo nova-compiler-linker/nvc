@@ -1,0 +1,11 @@
+# multi_mod.nova — 同包模块访问（模块名::名字），不 import 直接限定
+# （配对模块 lib_mod.nova）
+
+import math;
+
+function main() -> int {
+    let s = lib_mod::answer();
+    let r = math::sqrt(4.0);
+    println("s = {} r = {}", s, r);
+    return 0;
+}
