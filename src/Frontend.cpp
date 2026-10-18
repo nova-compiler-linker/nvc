@@ -37,6 +37,15 @@ struct ParsedModule {
   std::unique_ptr<ParseOutput> output;
 };
 
+void renderDiagnostics(const DiagnosticEngine& diags, FrontendResult& result) {
+  result.diagnostics = diags.diagnostics();
+  result.renderedDiagnostics.clear();
+  result.renderedDiagnostics.reserve(result.diagnostics.size());
+  for (const Diagnostic& diagnostic : result.diagnostics) {
+    result.renderedDiagnostics.push_back(diags.render(diagnostic));
+  }
+}
+
 FrontendResult runPipeline(AstContext& ctx, SourceManager& sm, DiagnosticEngine& diags,
                            const FrontendOptions& options, std::vector<ParsedModule> parsed,
                            FileIndex uniFile, FileIndex mathFile, FrontendResult& result) {
@@ -44,16 +53,15 @@ FrontendResult runPipeline(AstContext& ctx, SourceManager& sm, DiagnosticEngine&
   Sema sema(ctx, sm, diags, options.packageName, uniFile, mathFile);
   std::vector<ModuleInfo*> modules;
   std::vector<ParseOutput*> outputs;
+  modules.reserve(parsed.size());
+  outputs.reserve(parsed.size());
   for (ParsedModule& p : parsed) {
     modules.push_back(p.module);
     outputs.push_back(p.output.get());
   }
   sema.run(modules, outputs);
 
-  result.diagnostics = diags.diagnostics();
-  for (const Diagnostic& d : result.diagnostics) {
-    result.renderedDiagnostics.push_back(diags.render(d));
-  }
+  renderDiagnostics(diags, result);
 
   if (diags.hasErrors()) {
     return result;
@@ -65,17 +73,13 @@ FrontendResult runPipeline(AstContext& ctx, SourceManager& sm, DiagnosticEngine&
   ContractEmitter emitter(sm, sema, emitOpts);
   nova::ast::v1::TranslationUnit tu;
   if (!emitter.emit(tu)) {
-    result.diagnostics = diags.diagnostics();
-    result.renderedDiagnostics.clear();
-    for (const Diagnostic& d : result.diagnostics) {
-      result.renderedDiagnostics.push_back(diags.render(d));
-    }
+    renderDiagnostics(diags, result);
     return result;
   }
 
   result.success = true;
   result.translationUnit = std::move(tu);
-  result.diagnostics = diags.diagnostics();
+  renderDiagnostics(diags, result);
   return result;
 }
 
@@ -93,6 +97,7 @@ FrontendResult compileFrontend(const FrontendOptions& options) {
   FileIndex mathFile = sm.addFile("<builtin:math>", "");
 
   std::vector<ParsedModule> parsed;
+  parsed.reserve(options.inputFiles.size());
 
   for (const std::string& path : options.inputFiles) {
     std::string content;
@@ -125,6 +130,7 @@ FrontendResult compileFrontendFromMemory(
   FileIndex mathFile = sm.addFile("<builtin:math>", "");
 
   std::vector<ParsedModule> parsed;
+  parsed.reserve(modules.size());
 
   for (const auto& [path, content] : modules) {
     FileIndex file = sm.addFile(path, content);
