@@ -619,4 +619,14 @@ TEST(frontend_rejects_duplicate_main_definitions) {
   EXPECT(!result.renderedDiagnostics.empty());
 }
 
+TEST(frontend_isolates_sequential_memory_compilations) {
+  auto valid = compile("function main() -> int { return 7; }");
+  auto invalid = compile("function main() -> int { return unknown_value; }");
+  auto validAgain = compile("function main() -> int { return 8; }");
+  EXPECT(valid.success);
+  EXPECT(!invalid.success);
+  EXPECT(validAgain.success);
+  EXPECT(validAgain.translationUnit.has_value());
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
