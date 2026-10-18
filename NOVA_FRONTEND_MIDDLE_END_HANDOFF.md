@@ -486,3 +486,23 @@ Contract 中的借用事实保存：
 
 这些事项需要中端、运行时和前端共同确认，不能仅根据前端测试通过就宣称已经完成。
 
+## 19. 鲁棒性验证
+
+仓库包含确定性的 `frontend_fuzz` 回归套件。它会生成 500 个受界限的
+Nova 程序，并对有效种子程序执行系统性变异，同时检查失败编译不会保留
+部分 `TranslationUnit`。
+
+如需执行内存安全验证，请使用独立构建目录：
+
+```bash
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+  -DNVC_ENABLE_WERROR=ON -DNVC_ENABLE_SANITIZERS=ON
+cmake --build build-asan -j2
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
+UBSAN_OPTIONS=halt_on_error=1 \
+ctest --test-dir build-asan --output-on-failure
+```
+
+`NVC_ENABLE_SANITIZERS` 会为前端库、驱动和测试程序启用 AddressSanitizer
+与 UndefinedBehaviorSanitizer。该构建与普通构建分离，不会改变中端联调时
+的常规构建命令。
