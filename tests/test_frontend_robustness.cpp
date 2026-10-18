@@ -585,4 +585,11 @@ TEST(source_manager_rejects_reversed_text_ranges) {
   EXPECT_EQ(sources.textInRange(file, 7, 9), std::string());
 }
 
+TEST(frontend_accepts_minimal_main_function) {
+  auto result = compile("function main() -> int { return 0; }");
+  EXPECT(result.success);
+  EXPECT(result.translationUnit.has_value());
+  EXPECT(result.renderedDiagnostics.empty());
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
