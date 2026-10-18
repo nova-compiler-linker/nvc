@@ -678,4 +678,11 @@ TEST(contract_module_names_follow_memory_paths) {
   EXPECT(sawBeta);
 }
 
+TEST(frontend_diagnostics_include_memory_source_path) {
+  auto result = compile({{"diagnostic_case.nova",
+                          "function main() -> int { return missing_name; }"}});
+  EXPECT(!result.success);
+  EXPECT_CONTAINS(diagnostics(result), "diagnostic_case.nova");
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
