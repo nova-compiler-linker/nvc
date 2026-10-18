@@ -592,4 +592,15 @@ TEST(frontend_accepts_minimal_main_function) {
   EXPECT(result.renderedDiagnostics.empty());
 }
 
+TEST(frontend_keeps_contract_files_in_registration_order) {
+  auto result = compile("function main() -> int { return 0; }");
+  EXPECT(result.success);
+  if (!result.success) return;
+  const auto& files = result.translationUnit->files;
+  EXPECT_EQ(files.size(), std::size_t(3));
+  EXPECT_EQ(files[0].display_path, std::string("<builtin:uni>"));
+  EXPECT_EQ(files[1].display_path, std::string("<builtin:math>"));
+  EXPECT_EQ(files[2].display_path, std::string("main.nova"));
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
