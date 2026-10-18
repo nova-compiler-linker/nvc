@@ -536,7 +536,7 @@ void Sema::checkDeclStmt(DeclStmt* s) {
     if (var->type) {
       var->initializer = checkExprWithTarget(var->initializer, var->type, true);
     } else {
-      Expr* init = checkExpr(var->initializer, true);
+      Expr* init = derefToValue(checkExpr(var->initializer, true));
       if (!init->info.type) {
         // The underlying expression already emitted its diagnostic. Keep the
         // declaration well-formed so later semantic passes can continue.
@@ -594,9 +594,10 @@ Stmt* Sema::checkForStmt(ForEachStmt* s) {
         }
         values.push_back(v);
       }
-      while (values.size() < 3) {
-        values.push_back(makeIntLiteral(values.size() == 0 ? 0 : 1, s->iterable->span));
-      }
+      if (values.size() == 1) values.insert(values.begin(), makeIntLiteral(0, s->iterable->span));
+      if (values.size() == 2) values.push_back(makeIntLiteral(1, s->iterable->span));
+      // Malformed arity has already been diagnosed; keep recovery fields valid.
+      while (values.size() < 3) values.push_back(makeIntLiteral(1, s->iterable->span));
       ForRangeStmt* fr = ctx.make<ForRangeStmt>();
       fr->kind = StmtKind::ForRange;
       fr->span = s->span;
@@ -619,6 +620,8 @@ Stmt* Sema::checkForStmt(ForEachStmt* s) {
       if (!fr->body->scope) {
         fr->body->scope = makeScope(ScopeKind::Block, fr->iterationScope, curModule_);
       }
+      curScope_ = fr->body->scope;
+      curTaskOwnerScope_ = fr->body->scope;
       checkStmtList(fr->body->statements, fr->body->scope);
       if (fr->body->tail) {
         bool savedNone = noneAllowed_;
@@ -661,7 +664,7 @@ Stmt* Sema::checkForStmt(ForEachStmt* s) {
   } else if (it->info.type->isStream()) {
     kind = IterableKind::Stream;
     elem = it->info.type->streamElem;
-    if (!curFunc_ || !curFunc_->isAsync()) {
+    if (!curFunc_ || curFunc_->execution == ExecutionKind::Sync) {
       error(diag::AsyncRule,
             "iterating a stream must happen inside an async function (§12.3 [4])",
             it->span);
@@ -690,6 +693,8 @@ Stmt* Sema::checkForStmt(ForEachStmt* s) {
   if (!s->body->scope) {
     s->body->scope = makeScope(ScopeKind::Block, s->iterationScope, curModule_);
   }
+  curScope_ = s->body->scope;
+  curTaskOwnerScope_ = s->body->scope;
   checkStmtList(s->body->statements, s->body->scope);
   if (s->body->tail) {
     bool savedNone = noneAllowed_;

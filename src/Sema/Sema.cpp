@@ -1375,6 +1375,14 @@ void Sema::checkFunctionBody(FuncDecl* fn) {
   if (checkedFunctions_.count(fn)) return;
   checkedFunctions_[fn] = true;
   if (!fn->body) return;
+  // §11.5: top-level declarations are exported by default. Public/protected
+  // members of exported classes also remain externally reachable.
+  if (fn->linkage == Linkage::Internal) {
+    bool exported = fn->decl->visibility != Visibility::Private;
+    for (ClassDecl* owner = fn->decl->ownerClass; owner; owner = owner->decl->ownerClass)
+      exported = exported && owner->decl->visibility != Visibility::Private;
+    if (exported) fn->linkage = Linkage::Exported;
+  }
   stats_.functions++;
 
   FuncDecl* savedFunc = curFunc_;

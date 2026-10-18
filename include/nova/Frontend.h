@@ -1,13 +1,13 @@
 // Frontend driver: orchestrates lexing, parsing, semantic analysis and
 // contract emission for a set of Nova source files (one module per file).
 //
-// Typical middle-end integration (see docs/middle-end-interface.md):
+// Typical middle-end integration (see docs/frontend/contract-status.md):
 //
 //   nova::FrontendOptions opts;
 //   opts.inputFiles = {"main.nova", "util.nova"};
 //   nova::FrontendResult result = nova::compileFrontend(opts);
 //   if (result.success) {
-//     lower(result.translationUnit, loweringOptions);  // 中端入口
+//     lower(*result.translationUnit, loweringOptions);  // 中端入口
 //   } else {
 //     render(result.diagnostics);                      // NOVA-E-* 输出
 //   }

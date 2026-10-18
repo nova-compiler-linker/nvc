@@ -9,6 +9,12 @@ execute_process(COMMAND "${LLVM_CONFIG_EXECUTABLE}" --version
 if(NOT LLVM_VERSION MATCHES "^18[.]")
   message(FATAL_ERROR "Nova backend requires LLVM 18; found ${LLVM_VERSION}")
 endif()
+execute_process(COMMAND "${LLVM_CONFIG_EXECUTABLE}" --targets-built
+                OUTPUT_VARIABLE LLVM_BUILT_TARGETS OUTPUT_STRIP_TRAILING_WHITESPACE
+                COMMAND_ERROR_IS_FATAL ANY)
+if(NOT " ${LLVM_BUILT_TARGETS} " MATCHES " X86 ")
+  message(FATAL_ERROR "Nova backend requires an LLVM 18 build containing X86")
+endif()
 execute_process(COMMAND "${LLVM_CONFIG_EXECUTABLE}" --includedir
                 OUTPUT_VARIABLE LLVM_INCLUDE_DIR OUTPUT_STRIP_TRAILING_WHITESPACE
                 COMMAND_ERROR_IS_FATAL ANY)

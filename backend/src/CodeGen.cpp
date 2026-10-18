@@ -57,11 +57,16 @@ createMachine(const CodeGenOptions &options) {
       triple.getEnvironment() != llvm::Triple::GNU)
     return fail("only x86-64 Linux GNU target is supported: " + options.triple);
 
-  // LLVM target initialization is process-global. A local static runs once.
-  static const bool initialization_failed =
-      llvm::InitializeNativeTarget() || llvm::InitializeNativeTargetAsmPrinter();
-  if (initialization_failed)
-    return fail("failed to initialize native LLVM target");
+  // The selected delivery target is X86, independent of the build host.
+  // Initialization is process-global; a local static performs it exactly once.
+  static const bool initialized = [] {
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeX86Target();
+    LLVMInitializeX86TargetMC();
+    LLVMInitializeX86AsmPrinter();
+    return true;
+  }();
+  (void)initialized;
 
   std::string diagnostic;
   const llvm::Target *target =

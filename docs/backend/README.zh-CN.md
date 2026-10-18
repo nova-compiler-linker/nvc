@@ -17,7 +17,8 @@
 在 **nvc 仓库根目录** 执行：
 
 ```bash
-cmake -S backend -B build/backend -DCMAKE_BUILD_TYPE=Release
+cmake -S backend -B build/backend -DCMAKE_BUILD_TYPE=Release \
+  -DLLVM_CONFIG_EXECUTABLE=/path/to/llvm-18/bin/llvm-config
 cmake --build build/backend --parallel 2
 ctest --test-dir build/backend --output-on-failure
 ```
@@ -68,3 +69,11 @@ build/backend/nova-llvm-backend -i input.ll -o input.o --opt 2
 统一构建入口已可选择加入后端，默认关闭。统一 `nvc` 编译驱动与接口适配仍需后续实现；可选择调用独立后端程序或已有代码生成库，具体方案另行确认。
 
 **当前完成范围**：LLVM IR → ELF `.o` / 汇编 `.s`，以及基于 Clang + LLD 的独立测试。**尚未完成**真实 Nova 源码端到端编译、正式 Runtime 集成或自研 `nvld` 对接。
+
+## Cross-host assembly delivery
+
+The backend initializes LLVM's X86 target explicitly. An LLVM 18 build containing X86 can emit
+`x86_64-unknown-linux-gnu` assembly/ELF on another build host, including macOS/arm64.
+The supported output target/profile is unchanged. Native execution, linking and differential
+acceptance still require an x86-64 Linux environment; these are separate from cross-codegen checks.
+See [Nova source-to-assembly benchmark](../benchmarks/end-to-end.md).

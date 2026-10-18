@@ -500,8 +500,9 @@ Completion Sema::stmtCompletion(const Stmt* s) {
     case StmtKind::ForEach: return Completion::MayComplete;
     case StmtKind::Return:
     case StmtKind::Break:
-    case StmtKind::Continue:
-    case StmtKind::Yield: return Completion::NoNormalCompletion;
+    case StmtKind::Continue: return Completion::NoNormalCompletion;
+    // Yield suspends an activation; the statement completes upon resumption.
+    case StmtKind::Yield: return static_cast<const YieldStmt*>(s)->value->info.completion;
   }
   return Completion::MayComplete;
 }
@@ -720,7 +721,7 @@ Expr* Sema::checkMatchExpr(Match* m, bool valueContext) {
 
 Expr* Sema::checkAwait(Await* a, bool valueContext) {
   (void)valueContext;
-  if (!curFunc_ || !curFunc_->isAsync()) {
+  if (!curFunc_ || curFunc_->execution == ExecutionKind::Sync) {
     error(diag::AsyncRule, "'await' is only valid inside async functions (§12.2 [5])", a->span);
   }
   Expr* task = checkExpr(a->task, true);

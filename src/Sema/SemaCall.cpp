@@ -639,17 +639,17 @@ Expr* Sema::checkConstruct(ClassDecl* klass, CallSite* call) {
 }
 
 void Sema::finishCallInfo(Call* c, FuncDecl* target) {
+  if ((target->isAsync() || target->isGenerator()) &&
+      (!curFunc_ || curFunc_->execution == ExecutionKind::Sync)) {
+    error(diag::AsyncRule,
+          "synchronous functions must not call async functions (§12.2 [6])", c->span);
+  }
   if (target->isAsync()) {
-    if (!curFunc_ || !curFunc_->isAsync()) {
-      error(diag::AsyncRule,
-            "synchronous functions must not call async functions; async propagates "
-            "up the call chain (§12.2 [6])",
-            c->span);
-    }
     c->taskOwner = curTaskOwnerScope_;
     c->info.type = pool_.taskType(target, target->result.type);
     c->info.category = Category::Value;
   } else if (target->isGenerator()) {
+    c->taskOwner = curTaskOwnerScope_;
     c->info.type = pool_.streamType(target, target->result.type);
     c->info.category = Category::Value;
   } else if (target->result.mode != ResultMode::Value) {

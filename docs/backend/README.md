@@ -18,7 +18,8 @@ Requirements: CMake >= 3.20, C++17 compiler, LLVM **18** headers,
 Clang + LLD for execution smoke tests.
 
 ~~~sh
-cmake -S backend -B build/backend -DCMAKE_BUILD_TYPE=Release
+cmake -S backend -B build/backend -DCMAKE_BUILD_TYPE=Release \
+  -DLLVM_CONFIG_EXECUTABLE=/path/to/llvm-18/bin/llvm-config
 cmake --build build/backend --parallel 2
 ctest --test-dir build/backend --output-on-failure
 ~~~
@@ -62,3 +63,11 @@ The future `nvc` driver can invoke this executable or extract its code-generatio
 implementation behind a backend interface. The main branch currently has no
 integrated compiler driver; integration should be coordinated with the front/middle-end
 owners without duplicating argument parsing or target configuration.
+
+## Cross-host assembly delivery
+
+The backend initializes LLVM's X86 target explicitly. An LLVM 18 build containing X86 can emit
+`x86_64-unknown-linux-gnu` assembly/ELF on another build host, including macOS/arm64.
+The supported output target/profile is unchanged. Native execution, linking and differential
+acceptance still require an x86-64 Linux environment; these are separate from cross-codegen checks.
+See [Nova source-to-assembly benchmark](../benchmarks/end-to-end.md).

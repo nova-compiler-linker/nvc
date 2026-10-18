@@ -305,7 +305,7 @@ Value& Lowerer::checkedInteger(ast::BinaryOp op, Value& left, Value& right) {
 }
 
 void Lowerer::validate() {
-  if (unit_.contract_version.major != 1 || unit_.contract_version.minor != 0 || unit_.semantic_baseline != semanticBaseline)
+  if (unit_.contract_version.major != 1 || unit_.contract_version.minor != 0 || (unit_.semantic_baseline != semanticBaseline && unit_.semantic_baseline != frontendSemanticBaseline))
     fail("lowering_invalid_ast", "unsupported AST contract or semantic baseline");
   const auto& checks = unit_.checks;
   if (!checks.names_and_types || !checks.overloads_and_access || !checks.definite_initialization ||
@@ -770,10 +770,23 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
     [&](const ast::DeclRefExpr& n) -> Value* {
       const auto& v = variable(n.declaration);
       if (e.info.category != ast::Category::Place || !sameType(v.type, e.info.type)) fail("lowering_invalid_ast", "variable reference must be a place of its declared type");
-      if (e.info.access.may_write_place && (v.binding_readonly || v.binding == ast::BindingMode::ReadOnlyAlias || v.binding == ast::BindingMode::CallReadOnlyAlias)) fail("lowering_invalid_ast", "readonly variable advertised as writable");
+      if (e.info.access.may_write_place && ((v.binding == ast::BindingMode::Value && v.binding_readonly) || v.binding == ast::BindingMode::ReadOnlyAlias || v.binding == ast::BindingMode::CallReadOnlyAlias)) fail("lowering_invalid_ast", "readonly variable advertised as writable");
       auto found = slots_.find(n.declaration.value);
       if (found != slots_.end()) return v.binding == ast::BindingMode::Value ? found->second : &borrowAddress(*found->second);
       auto global = globals_.find(n.declaration.value); if (global != globals_.end()) return global->second;
+      // A resolved, unqualified instance field uses this method's explicit self.
+      // Field identity and layout are already known; no name lookup is repeated.
+      if (v.storage == ast::Storage::InstanceField) {
+        const auto& method = function({function_id_});
+        const auto& owner = declaration({function_id_}).owner_class;
+        if (!method.self_parameter || !owner) fail("lowering_invalid_ast", "instance field requires an enclosing receiver");
+        auto& layout = classLayout(*owner);
+        auto field = layout.fields.find(n.declaration.value);
+        auto self = slots_.find(method.self_parameter->value);
+        if (field == layout.fields.end() || self == slots_.end()) fail("lowering_invalid_ast", "field does not belong to the enclosing receiver");
+        auto& object = builder().load(context().pointerType(), *self->second);
+        return &offset(object, field->second);
+      }
       fail("lowering_invalid_ast", "variable used before its declaration or outside this function");
     },
     [&](const ast::ReadExpr& n) -> Value* {

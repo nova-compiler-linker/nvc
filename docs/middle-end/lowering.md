@@ -1,6 +1,6 @@
 # Typed AST 到后端 IR
 
-本实现消费单文件 AST 契约 v1，语义基线为 `nova-2.0-2026-10-15`。语言仅以 `docs/spec/` 为准，冲突优先第 2、3、4 章。中端自行实现，不复制、引入或链接 LLVM 源码/库；参考 LLVM 18 的 IR 语义。本文记录实现与跨团队协议，不修改语言规范。
+本实现消费单文件 AST 契约 v1，语义基线为 `nova-2.0-2026-10-15`，并接受同一规范的前端标识 `nova-spec-merged-2.0-2026-10-15`。语言仅以 `docs/spec/` 为准，冲突优先第 2、3、4 章。中端自行实现，不复制、引入或链接 LLVM 源码/库；参考 LLVM 18 的 IR 语义。本文记录实现与跨团队协议，不修改语言规范。
 
 ## 使用入口
 
@@ -72,21 +72,14 @@ python3 tests/lowering/check_delivery.py --generator build/clang-release/nvc-low
 
 `tests/lowering/RuntimeFixture.cpp` 只用于语义测试，不是生产 Runtime：根登记不实际做 GC；存储延迟释放；调度队列用于验证等待/恢复；input 只注入固定测试值，不解析输入；format 只是参数封装测试替身，不验证标准库的占位/解析/浮点格式化行为。不能据此宣称 GC 压力测试、I/O 符合性、原生包链接或完整 Nova 源码编译通过。
 
-AST 契约的代码块与实现头由 `middle.contract` 自动逐字核对（忽略说明注释）。`middle.lowering` 直接构造合法/非法 Typed AST，不依赖未完成前端。`middle.delivery` 可用 `-DNVC_ENABLE_DELIVERY_TESTS=ON` 加入 CTest，要求 Python、Clang 与 llvm-as；可用 `NVC_BACKEND_EXECUTABLE` 选择实际后端。常规 Debug/Release 仍能在只有 C++17 工具链时构建。
+AST 契约的代码块与实现头由 `middle.contract` 自动逐字核对（忽略说明注释）。`middle.lowering` 直接构造合法/非法 Typed AST，不依赖前端实现。`middle.delivery` 可用 `-DNVC_ENABLE_DELIVERY_TESTS=ON` 加入 CTest，要求 Python、Clang 与 llvm-as；可用 `NVC_BACKEND_EXECUTABLE` 选择实际后端。常规 Debug/Release 仍能在只有 C++17 工具链时构建。
 
-仍需联合验收：前端真实输出/错误用例，Runtime 的 GC 与弱 owner/代际失效协议，LLVM 18 后端实际执行和原生包链接。未决输入、容量超限和不支持的目标均显式报错，不生成半合法交付件。基准测试入口与上游用例迁移要求见 [基准说明](../benchmarks/README.md)。
+真实前端输出与错误用例已由 `compiler.interface` / `compiler.source-delivery` 接入。仍需联合验收：Runtime 的 GC 与弱 owner/代际失效协议，Linux 目标机执行和原生包链接。未决输入、容量超限和不支持的目标均显式报错，不生成半合法交付件。基准测试入口与上游用例迁移要求见 [基准说明](../benchmarks/README.md)。
 
 参考语义：[LLVM 18 LangRef](https://releases.llvm.org/18.1.8/docs/LangRef.html)、[LLVM 18 Coroutines](https://releases.llvm.org/18.1.8/docs/Coroutines.html)。状态机是本项目实现；引用资料不表示使用 LLVM 源码或 coro Pass。
 
-## 本轮验证记录（2026-10-16）
+## 真实源码联合验证
 
-宿主 macOS/arm64，Clang 23.1.3；未安装/运行 LLVM 18 后端。
-
-- Debug：10/10 CTest 通过（含独立外部交付测试）。
-- Release：9/9 常规 CTest 通过。
-- AddressSanitizer + UndefinedBehaviorSanitizer、`-Werror`：9/9 常规 CTest 通过。
-- 30 个行为程序，各生成优化前/全部36项组合后的 IR，共60份；官方 llvm-as 校验、Clang 交叉生成 x86-64 ELF、宿主副本执行与错误路径检查通过。源位置包含中文路径。
-- 三个 Release benchmark 内核，逐项校验0..96全部输入，预热2轮、计时7轮，优化前后累计结果一致。结果保存在忽略目录 `build/benchmark-release/results.json`，不把本机一次测量当稳定性能结论。
-- AST schema 一致性、公开 Runtime ABI 头的布局断言、清单配对/错误目标拒绝均通过；未改动后端分支。
-
-以上不包含生产 Runtime/GC、标准库格式化/解析符合性、前端源码联编或实际 LLVM 18 后端运行；这些联合验收条件见前述说明。
+统一驱动、命令及测试替身边界见 [前中端接入](../frontend/contract-status.md)。
+现有 `middle.delivery` 继续覆盖手工 AST 的语义与全部 Pass 组合；真实源码测试单独运行，
+防止把模块测试通过当成前端接入已完成。LLVM 18 实际后端与较新 Clang 的兼容检查分别报告。
