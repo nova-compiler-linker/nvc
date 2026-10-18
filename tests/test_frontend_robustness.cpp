@@ -678,6 +678,23 @@ TEST(contract_module_names_follow_memory_paths) {
   EXPECT(sawBeta);
 }
 
+TEST(frontend_strips_only_final_nova_suffix_from_module_names) {
+  auto result = compile({
+      {"dir.with.dot/example.nova", "function main() -> int { return 0; }"},
+      {"windows\\path\\helper.nova", "const value: int = 1;"},
+  });
+  EXPECT(result.success);
+  if (!result.success) return;
+  bool sawExample = false;
+  bool sawHelper = false;
+  for (const auto& module : result.translationUnit->modules) {
+    sawExample = sawExample || module.module_name == "example";
+    sawHelper = sawHelper || module.module_name == "helper";
+  }
+  EXPECT(sawExample);
+  EXPECT(sawHelper);
+}
+
 TEST(frontend_diagnostics_include_memory_source_path) {
   auto result = compile({{"diagnostic_case.nova",
                           "function main() -> int { return missing_name; }"}});
