@@ -340,4 +340,53 @@ TEST(override_and_super_dispatch) {
   EXPECT(cry.value != 0);
 }
 
+TEST(borrow_facts_have_valid_contract_references) {
+  auto b = build(
+      "function view(s: string) -> string {\n"
+      "  let part = s[0:1];\n"
+      "  return part;\n"
+      "}\n"
+      "function main() -> int { let s = \"x\"; view(s); return 0; }");
+  EXPECT(b.ok());
+  if (!b.ok()) return;
+  const auto& tu = b.tu();
+  for (const auto& borrow : tu.borrows) {
+    EXPECT(borrow.use_region.value >= 1);
+    EXPECT(borrow.use_region.value <= tu.scopes.size());
+    if (borrow.root_declaration) {
+      EXPECT(borrow.root_declaration->value >= 1);
+      EXPECT(borrow.root_declaration->value <= tu.declarations.size());
+    }
+    if (borrow.owner_value) {
+      EXPECT(borrow.owner_value->value >= 1);
+      EXPECT(borrow.owner_value->value <= tu.expressions.size());
+    }
+    for (auto dependency : borrow.dependencies) {
+      EXPECT(dependency.value >= 1);
+      EXPECT(dependency.value <= tu.borrows.size());
+    }
+  }
+}
+
+TEST(call_contract_scopes_and_callees_are_valid) {
+  auto b = build(
+      "function add(x: int, y: int) -> int { return x + y; }\n"
+      "function main() -> int { return add(1, 2); }");
+  EXPECT(b.ok());
+  if (!b.ok()) return;
+  const auto& tu = b.tu();
+  for (const auto& expression : tu.expressions) {
+    if (!std::holds_alternative<nova::ast::v1::CallExpr>(expression.payload)) continue;
+    const auto& call = std::get<nova::ast::v1::CallExpr>(expression.payload);
+    EXPECT(call.callee.value >= 1);
+    EXPECT(call.callee.value <= tu.declarations.size());
+    EXPECT(call.call_scope.value >= 1);
+    EXPECT(call.call_scope.value <= tu.scopes.size());
+    for (const auto& argument : call.arguments) {
+      EXPECT(argument.expression.value >= 1);
+      EXPECT(argument.expression.value <= tu.expressions.size());
+    }
+  }
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
