@@ -718,4 +718,17 @@ TEST(frontend_accepts_multiple_memory_modules_with_imports) {
   EXPECT(result.translationUnit->modules.size() >= std::size_t(4));
 }
 
+TEST(frontend_contract_preserves_async_task_types) {
+  auto result = compile(
+      "async function compute() -> int { return 1; } "
+      "async function main() -> int { let task = compute(); return await task; }");
+  EXPECT(result.success);
+  if (!result.success) return;
+  bool sawTask = false;
+  for (const auto& type : result.translationUnit->types) {
+    sawTask = sawTask || std::holds_alternative<cu::TaskType>(type);
+  }
+  EXPECT(sawTask);
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
