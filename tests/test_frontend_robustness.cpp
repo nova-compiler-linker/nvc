@@ -685,4 +685,18 @@ TEST(frontend_diagnostics_include_memory_source_path) {
   EXPECT_CONTAINS(diagnostics(result), "diagnostic_case.nova");
 }
 
+TEST(contract_node_tables_use_one_based_ids) {
+  auto result = compile(
+      "function main() -> int { let x: int = 2; return x + 1; }");
+  EXPECT(result.success);
+  if (!result.success) return;
+  const auto& tu = *result.translationUnit;
+  EXPECT(!tu.declarations.empty());
+  EXPECT(!tu.expressions.empty());
+  EXPECT(!tu.statements.empty());
+  for (const auto& declaration : tu.declarations) EXPECT(declaration.node.id.value > 0);
+  for (const auto& expression : tu.expressions) EXPECT(expression.node.id.value > 0);
+  for (const auto& statement : tu.statements) EXPECT(statement.node.id.value > 0);
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
