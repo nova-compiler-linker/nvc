@@ -1,6 +1,7 @@
 #include "nova/Frontend.h"
 
 #include <fstream>
+#include <filesystem>
 #include <sstream>
 
 #include "nova/Lower/Emitter.h"
@@ -12,7 +13,7 @@ namespace nova {
 namespace {
 
 bool readFile(const std::string& path, std::string& out) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
   if (!in) return false;
   std::ostringstream ss;
   ss << in.rdbuf();

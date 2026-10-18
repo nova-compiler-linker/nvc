@@ -42,6 +42,13 @@ def smoke(directory):
                 data.get('ir_fingerprint_fnv1a64') != f'{fingerprint:016x}' or
                 b'define i32 @"main"(' not in ir):
             raise RuntimeError('packaged compiler produced an invalid delivery artifact')
+        # Piped stdout must carry identical bytes, including on Windows.
+        piped = subprocess.run([str(compiler), '--target', 'x86_64-unknown-linux-gnu',
+                                '--entrypoint', '--manifest', str(tmp / 'stdout.json'),
+                                str(directory / 'examples' / 'smoke.nova')],
+                               check=True, capture_output=True, timeout=60)
+        if piped.stdout != ir:
+            raise RuntimeError('stdout changed the manifest-fingerprinted IR bytes')
         invalid = tmp / 'invalid.nova'
         invalid.write_text('function main() -> int { return true; }', encoding='utf-8')
         rejected = subprocess.run([str(compiler), '--target', 'x86_64-unknown-linux-gnu',
