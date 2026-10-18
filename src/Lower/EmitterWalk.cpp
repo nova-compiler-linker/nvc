@@ -241,7 +241,7 @@ std::uint32_t ContractEmitter::emitExpr(Expr* e) {
     case ExprKind::DeclRef: {
       DeclRef* ref = static_cast<DeclRef*>(e);
       cu::DeclRefExpr r;
-      r.declaration = cu::DeclId{declIds_.at(ref->var->decl)};
+      r.declaration = cu::DeclId{declId(ref->var->decl)};
       rec.payload = r;
       break;
     }
@@ -313,7 +313,7 @@ std::uint32_t ContractEmitter::emitExpr(Expr* e) {
     case ExprKind::Call: {
       Call* c = static_cast<Call*>(e);
       cu::CallExpr r;
-      r.callee = cu::DeclId{declIds_.at(c->callee->decl)};
+      r.callee = cu::DeclId{declId(c->callee->decl)};
       r.dispatch = mapDispatch(c->dispatch);
       r.call_scope = cu::ScopeId{scopeId(c->callScope)};
       if (c->receiver) r.receiver = cu::ExprId{emitExpr(c->receiver)};
@@ -332,8 +332,8 @@ std::uint32_t ContractEmitter::emitExpr(Expr* e) {
     case ExprKind::Construct: {
       Construct* c = static_cast<Construct*>(e);
       cu::ConstructExpr r;
-      r.class_decl = cu::DeclId{declIds_.at(c->klass->decl)};
-      r.constructor = cu::DeclId{declIds_.at(c->ctor->decl)};
+      r.class_decl = cu::DeclId{declId(c->klass->decl)};
+      r.constructor = cu::DeclId{declId(c->ctor->decl)};
       r.call_scope = cu::ScopeId{scopeId(c->callScope)};
       for (const CallArg& ca : c->args) {
         cu::CallArgument arg;
@@ -349,7 +349,7 @@ std::uint32_t ContractEmitter::emitExpr(Expr* e) {
       Field* f = static_cast<Field*>(e);
       cu::FieldExpr r;
       r.object = cu::ExprId{emitExpr(f->object)};
-      r.field = cu::DeclId{declIds_.at(f->decl)};
+      r.field = cu::DeclId{declId(f->decl)};
       rec.payload = r;
       break;
     }
@@ -415,8 +415,8 @@ std::uint32_t ContractEmitter::emitExpr(Expr* e) {
     }
     case ExprKind::Name:
     case ExprKind::CallSite:
-      // Internal parser nodes never survive successful semantic analysis.
-      assert(false && "unresolved node reached contract emission");
+      // These parser-only nodes must not reach the middle-end contract.
+      emissionFailed_ = true;
       rec.payload = cu::NoneLiteral{};
       break;
   }
@@ -451,7 +451,7 @@ std::uint32_t ContractEmitter::emitStmt(Stmt* s) {
     }
     case StmtKind::DeclStmt: {
       cu::DeclStmt r;
-      r.declaration = cu::DeclId{declIds_.at(static_cast<DeclStmt*>(s)->decl)};
+      r.declaration = cu::DeclId{declId(static_cast<DeclStmt*>(s)->decl)};
       rec.payload = r;
       break;
     }
@@ -466,7 +466,7 @@ std::uint32_t ContractEmitter::emitStmt(Stmt* s) {
     case StmtKind::ForRange: {
       ForRangeStmt* f = static_cast<ForRangeStmt*>(s);
       cu::ForRangeStmt r;
-      r.variable = cu::DeclId{declIds_.at(f->variable->decl)};
+      r.variable = cu::DeclId{declId(f->variable->decl)};
       r.iteration_scope = cu::ScopeId{scopeId(f->iterationScope)};
       r.start = cu::ExprId{emitExpr(f->start)};
       r.stop = cu::ExprId{emitExpr(f->stop)};
@@ -478,7 +478,7 @@ std::uint32_t ContractEmitter::emitStmt(Stmt* s) {
     case StmtKind::ForEach: {
       ForEachStmt* f = static_cast<ForEachStmt*>(s);
       cu::ForEachStmt r;
-      r.variable = cu::DeclId{declIds_.at(f->variable->decl)};
+      r.variable = cu::DeclId{declId(f->variable->decl)};
       r.iteration_scope = cu::ScopeId{scopeId(f->iterationScope)};
       r.kind = mapIterable(f->iterKind);
       r.iterable = cu::ExprId{emitExpr(f->iterable)};
@@ -489,7 +489,7 @@ std::uint32_t ContractEmitter::emitStmt(Stmt* s) {
     case StmtKind::Return: {
       ReturnStmt* ret = static_cast<ReturnStmt*>(s);
       cu::ReturnStmt r;
-      r.function = cu::DeclId{declIds_.at(ret->function->decl)};
+      r.function = cu::DeclId{declId(ret->function->decl)};
       if (ret->value) r.value = cu::ExprId{emitExpr(ret->value)};
       rec.payload = r;
       break;
@@ -509,7 +509,7 @@ std::uint32_t ContractEmitter::emitStmt(Stmt* s) {
     case StmtKind::Yield: {
       YieldStmt* y = static_cast<YieldStmt*>(s);
       cu::YieldStmt r;
-      r.function = cu::DeclId{declIds_.at(y->function->decl)};
+      r.function = cu::DeclId{declId(y->function->decl)};
       r.value = cu::ExprId{emitExpr(y->value)};
       rec.payload = r;
       break;
@@ -524,6 +524,7 @@ std::uint32_t ContractEmitter::emitStmt(Stmt* s) {
 
 bool ContractEmitter::emit(cu::TranslationUnit& out) {
   if (sema_.hasErrors()) return false;
+  emissionFailed_ = false;
   out_ = &out;
 
   out.contract_version = cu::ContractVersion{1, 0};
@@ -602,7 +603,7 @@ bool ContractEmitter::emit(cu::TranslationUnit& out) {
       rec.imports.push_back(imp);
     }
     for (Decl* d : m->decls) {
-      rec.declarations.push_back(cu::DeclId{declIds_.at(d)});
+      rec.declarations.push_back(cu::DeclId{declId(d)});
     }
     importPatch.emplace_back(m, m->imports);
     out.modules.push_back(std::move(rec));
@@ -636,7 +637,7 @@ bool ContractEmitter::emit(cu::TranslationUnit& out) {
   registerPendingDecisions();
 
   out_ = nullptr;
-  return true;
+  return !emissionFailed_;
 }
 
 // ---------------------------------------------------------------------------
@@ -844,7 +845,7 @@ void ContractEmitter::registerPendingDecisions() {
     cu::PendingDecision pd;
     pd.issue = cu::OpenIssue::ArrayShapeProtocol;
     pd.kind = cu::PendingDecisionKind::InterfaceDesign;
-    pd.node = cu::NodeId{declIds_.at(firstArrayParamDecl_)};
+    pd.node = cu::NodeId{declId(firstArrayParamDecl_)};
     pd.spec_reference = "contract 4.4/9.1 (S-35)";
     pd.detail =
         "unit uses erased-shape array parameters (array[T]/array); the runtime shape "

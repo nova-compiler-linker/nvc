@@ -183,13 +183,21 @@ void ContractEmitter::fillExprTree(Expr* e) {
 }
 
 void ContractEmitter::fillOne(Decl* d) {
-  assert(out_);
-  cu::Decl& rec = out_->declarations[declIds_.at(d) - 1];
+  if (!out_) {
+    emissionFailed_ = true;
+    return;
+  }
+  auto idIt = declIds_.find(d);
+  if (!d || idIt == declIds_.end()) {
+    emissionFailed_ = true;
+    return;
+  }
+  cu::Decl& rec = out_->declarations[idIt->second - 1];
   rec.node = header(d->span, d->synthesized);
   rec.name = d->name;
   rec.module = cu::ModuleId{1}; // patched after the module table is built
   rec.scope = cu::ScopeId{scopeId(d->scope)};
-  if (d->ownerClass) rec.owner_class = cu::DeclId{declIds_.at(d->ownerClass->decl)};
+  if (d->ownerClass) rec.owner_class = cu::DeclId{declId(d->ownerClass->decl)};
   rec.visibility = mapVisibility(d->visibility);
 
   switch (d->kind) {
@@ -208,10 +216,9 @@ void ContractEmitter::fillOne(Decl* d) {
     case Decl::Kind::Func: {
       FuncDecl* fn = d->func;
       cu::FunctionDecl f;
-      for (VarDecl* p : fn->params) f.parameters.push_back(cu::DeclId{declIds_.at(p->decl)});
-      if (fn->selfParam) f.self_parameter = cu::DeclId{declIds_.at(fn->selfParam->decl)};
+      for (VarDecl* p : fn->params) f.parameters.push_back(cu::DeclId{declId(p->decl)});
+      if (fn->selfParam) f.self_parameter = cu::DeclId{declId(fn->selfParam->decl)};
       cu::ResultSpec rs;
-      assert(fn->result.type && "Sema normalizes result types before emission");
       rs.type = cu::TypeId{typeId(fn->result.type)};
       rs.mode = mapResult(fn->result.mode);
       f.result = rs;
@@ -222,7 +229,7 @@ void ContractEmitter::fillOne(Decl* d) {
       f.is_constructor = fn->isConstructor;
       f.is_static = fn->isStatic;
       f.has_typed_variadic_tail = fn->hasTypedVariadicTail;
-      if (fn->overrides) f.overrides = cu::DeclId{declIds_.at(fn->overrides->decl)};
+      if (fn->overrides) f.overrides = cu::DeclId{declId(fn->overrides->decl)};
       f.function_scope = cu::ScopeId{scopeId(fn->functionScope)};
       if (fn->body) f.body = cu::ExprId{emitExpr(fn->body)};
       rec.payload = std::move(f);
@@ -232,19 +239,19 @@ void ContractEmitter::fillOne(Decl* d) {
       ClassDecl* klass = d->klass;
       cu::ClassDecl c;
       if (klass->initializerSelf) {
-        c.initializer_self = cu::DeclId{declIds_.at(klass->initializerSelf->decl)};
+        c.initializer_self = cu::DeclId{declId(klass->initializerSelf->decl)};
       }
       if (klass->base.decl) {
         cu::BaseClass base;
-        base.declaration = cu::DeclId{declIds_.at(klass->base.decl->decl)};
+        base.declaration = cu::DeclId{declId(klass->base.decl->decl)};
         base.inheritance_access = mapVisibility(klass->base.access);
         c.base = base;
       }
-      for (Decl* m : klass->members) c.members.push_back(cu::DeclId{declIds_.at(m)});
+      for (Decl* m : klass->members) c.members.push_back(cu::DeclId{declId(m)});
       if (klass->synthesizedCtor) {
         // Implicit constructor is registered after the source members
         // (契约 §13.3: 前端登记 Synthesized FunctionDecl).
-        c.members.push_back(cu::DeclId{declIds_.at(klass->synthesizedCtor->decl)});
+        c.members.push_back(cu::DeclId{declId(klass->synthesizedCtor->decl)});
       }
       rec.payload = std::move(c);
       break;
@@ -261,7 +268,7 @@ void ContractEmitter::fillOne(Decl* d) {
 void ContractEmitter::emitSummary(FuncDecl* fn) {
   if (!fn) return;
   cu::FunctionSemanticSummary s;
-  s.function = cu::DeclId{declIds_.at(fn->decl)};
+  s.function = cu::DeclId{declId(fn->decl)};
   for (std::size_t i = 0; i < fn->paramEffects.size(); ++i) {
     cu::ParameterEffect pe;
     pe.parameter_index = static_cast<std::uint32_t>(i);

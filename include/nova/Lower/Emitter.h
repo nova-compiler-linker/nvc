@@ -43,6 +43,7 @@ private:
   std::unordered_map<const Stmt*, std::uint32_t> stmtIds_;
   std::unordered_map<const BorrowFact*, std::uint32_t> borrowIds_;
   std::unordered_map<const Type*, std::uint32_t> typeIds_;
+  bool emissionFailed_ = false;
 
   // usage tracking for pending decisions
   bool usedArrayParamShape_ = false;
@@ -64,6 +65,7 @@ private:
   std::uint32_t scopeId(Scope* s);
   std::uint32_t typeId(const Type* t);
   std::uint32_t borrowId(BorrowFact* f);
+  std::uint32_t declId(const Decl* d);
 
   void collectDeclarations();
   void collectDecl(Decl* d);

@@ -9,6 +9,19 @@ namespace cu = nova::ast::v1;
 ContractEmitter::ContractEmitter(const SourceManager& sm, Sema& sema, EmitterOptions options)
     : sm_(sm), sema_(sema), opts_(std::move(options)) {}
 
+std::uint32_t ContractEmitter::declId(const Decl* d) {
+  if (!d) {
+    emissionFailed_ = true;
+    return 0;
+  }
+  auto it = declIds_.find(d);
+  if (it == declIds_.end()) {
+    emissionFailed_ = true;
+    return 0;
+  }
+  return it->second;
+}
+
 cu::SourceSpan ContractEmitter::mapSpan(const SourceRange& span) {
   cu::SourceSpan out;
   out.file = cu::FileId{span.file + 1};
@@ -49,6 +62,10 @@ std::uint32_t ContractEmitter::scopeId(Scope* s) {
 }
 
 std::uint32_t ContractEmitter::typeId(const Type* t) {
+  if (!t) {
+    emissionFailed_ = true;
+    return 0;
+  }
   auto it = typeIds_.find(t);
   if (it != typeIds_.end()) return it->second;
   cu::Type rec;
@@ -68,7 +85,7 @@ std::uint32_t ContractEmitter::typeId(const Type* t) {
     }
     case TypeKind::Class: {
       cu::ClassType c;
-      c.declaration = cu::DeclId{declIds_.at(static_cast<const Decl*>(t->classDecl->decl))};
+      c.declaration = cu::DeclId{declId(static_cast<const Decl*>(t->classDecl->decl))};
       rec = c;
       break;
     }
@@ -87,14 +104,14 @@ std::uint32_t ContractEmitter::typeId(const Type* t) {
     }
     case TypeKind::Task: {
       cu::TaskType tt;
-      tt.function = cu::DeclId{declIds_.at(static_cast<const Decl*>(t->taskFn->decl))};
+      tt.function = cu::DeclId{declId(static_cast<const Decl*>(t->taskFn->decl))};
       tt.result = cu::TypeId{typeId(t->taskResult)};
       rec = tt;
       break;
     }
     case TypeKind::Stream: {
       cu::StreamType st;
-      st.function = cu::DeclId{declIds_.at(static_cast<const Decl*>(t->streamFn->decl))};
+      st.function = cu::DeclId{declId(static_cast<const Decl*>(t->streamFn->decl))};
       st.element = cu::TypeId{typeId(t->streamElem)};
       rec = st;
       break;
@@ -113,7 +130,7 @@ std::uint32_t ContractEmitter::borrowId(BorrowFact* f) {
   std::uint32_t id = static_cast<std::uint32_t>(out_->borrows.size()) + 1;
   cu::BorrowFact rec;
   rec.origin = mapBorrowOrigin(f->origin);
-  if (f->rootDecl) rec.root_declaration = cu::DeclId{declIds_.at(f->rootDecl->decl)};
+  if (f->rootDecl) rec.root_declaration = cu::DeclId{declId(f->rootDecl->decl)};
   if (f->ownerValue) rec.owner_value = cu::ExprId{emitExpr(f->ownerValue)};
   rec.use_region = cu::ScopeId{scopeId(f->useRegion)};
   for (BorrowFact* dep : f->dependencies) {
