@@ -436,6 +436,11 @@ std::uint32_t ContractEmitter::emitStmt(Stmt* s) {
 
   cu::Stmt rec;
   rec.node = header(s->span, s->synthesized);
+  const std::uint32_t id = static_cast<std::uint32_t>(out_->statements.size()) + 1;
+  // Reserve the statement ID before walking children. Break/continue targets
+  // may point back to the loop currently being emitted.
+  out_->statements.emplace_back();
+  stmtIds_[s] = id;
 
   switch (s->kind) {
     case StmtKind::ExprStmt: {
@@ -511,9 +516,7 @@ std::uint32_t ContractEmitter::emitStmt(Stmt* s) {
     }
   }
 
-  std::uint32_t id = static_cast<std::uint32_t>(out_->statements.size()) + 1;
-  out_->statements.push_back(std::move(rec));
-  stmtIds_[s] = id;
+  out_->statements[id - 1] = std::move(rec);
   return id;
 }
 

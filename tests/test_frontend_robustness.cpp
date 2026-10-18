@@ -178,4 +178,97 @@ TEST(contract_call_references_are_valid) {
   }
 }
 
+TEST(malformed_input_corpus_never_emits_partial_ast) {
+  const std::vector<std::string> corpus = {
+      "",
+      "function",
+      "function main(",
+      "function main() -> {",
+      "function main() -> int {",
+      "function main() -> int { return ; }",
+      "function main() -> int { let x = [1, 2; return 0; }",
+      "function main() -> int { if true { return 1; } else",
+      "class C { public { function __constructor__( { } }",
+      "function main() -> int { let x = 1e999999999999999999999; return 0; }",
+      "function main() -> int { let x = \"unterminated; return 0; }",
+      "function main() -> int { let x = '\\xff'; return 0; }",
+      "function main() -> int { let x = 1; x[0][1][2]; return 0; }",
+  };
+  for (const std::string& source : corpus) {
+    auto result = compile(source);
+    if (!result.success) EXPECT(!result.translationUnit.has_value());
+  }
+}
+
+TEST(large_nested_expression_is_stable) {
+  std::string expression = "1";
+  for (int i = 0; i < 80; ++i) expression = "(" + expression + " + 1)";
+  auto result = compile("function main() -> int { return " + expression + "; }");
+  EXPECT(result.success);
+  if (!result.success) return;
+  EXPECT(!result.translationUnit->expressions.empty());
+}
+
+TEST(semantic_boundary_matrix) {
+  const std::vector<std::pair<std::string, bool>> cases = {
+      {"function main() -> int { return 0; }", true},
+      {"function main() -> int { let b: bool = true; return 0; }", true},
+      {"function main() -> int { let c: char = 255; return 0; }", false},
+      {"function main() -> int { let x: int; x = 1; return x; }", true},
+      {"function main() -> int { let x: int; x += 1; return x; }", false},
+      {"function main() -> int { let a = [[1], [2, 3]]; return 0; }", false},
+      {"function main() -> int { for i in range(0, 3) { } return 0; }", true},
+      // Zero-step handling is a runtime range policy; the frontend preserves
+      // the validated integer arguments for the middle-end.
+      {"function main() -> int { for i in range(0, 3, 0) { } return 0; }", true},
+      {"function main() -> int { let s = \"abc\"; return s.length(); }", true},
+      {"function main() -> int { let s: string; s.format(\"x\"); return 0; }", true},
+  };
+  for (const auto& [source, expectedSuccess] : cases) {
+    auto result = compile(source);
+    EXPECT_EQ(result.success, expectedSuccess);
+    if (!result.success) EXPECT(!result.translationUnit.has_value());
+  }
+}
+
+TEST(contract_nested_control_flow_references_are_valid) {
+  auto result = compile(
+      "function main() -> int {\n"
+      "  let total = 0;\n"
+      "  for i in range(0, 4) {\n"
+      "    while i < 2 { total = total + i; break; }\n"
+      "  }\n"
+      "  return total;\n"
+      "}");
+  EXPECT(result.success);
+  if (!result.success) return;
+  const auto& tu = *result.translationUnit;
+  for (const auto& statement : tu.statements) {
+    if (std::holds_alternative<cu::BreakStmt>(statement.payload)) {
+      const auto& jump = std::get<cu::BreakStmt>(statement.payload);
+      EXPECT(validId(jump.loop.value, tu.statements.size()));
+    }
+    if (std::holds_alternative<cu::ContinueStmt>(statement.payload)) {
+      const auto& jump = std::get<cu::ContinueStmt>(statement.payload);
+      EXPECT(validId(jump.loop.value, tu.statements.size()));
+    }
+  }
+}
+
+TEST(repeated_compilation_does_not_leak_frontend_state) {
+  const std::string source =
+      "function main() -> int { let x = 1; return x; }";
+  auto first = compile(source);
+  auto second = compile(source);
+  EXPECT(first.success);
+  EXPECT(second.success);
+  if (!first.success || !second.success) return;
+  EXPECT_EQ(first.translationUnit->declarations.size(),
+            second.translationUnit->declarations.size());
+  EXPECT_EQ(first.translationUnit->expressions.size(),
+            second.translationUnit->expressions.size());
+  EXPECT_EQ(first.translationUnit->statements.size(),
+            second.translationUnit->statements.size());
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
