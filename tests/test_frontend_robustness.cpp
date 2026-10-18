@@ -390,4 +390,40 @@ TEST(contract_recursive_payload_references_are_valid) {
   }
 }
 
+TEST(one_hundred_distinct_frontend_cases) {
+  std::vector<std::string> cases;
+  cases.reserve(100);
+
+  for (int value = 0; value < 25; ++value) {
+    cases.push_back("function main() -> int { return " + std::to_string(value) + "; }");
+  }
+  for (int value = 0; value < 25; ++value) {
+    cases.push_back("function main() -> int { let x = " + std::to_string(value) +
+                    "; let y = x + " + std::to_string(value + 1) +
+                    "; return y; }");
+  }
+  for (int value = 0; value < 25; ++value) {
+    cases.push_back("function main() -> int { let x: int; input(x); if x > " +
+                    std::to_string(value) + " { return x; } return " +
+                    std::to_string(value) + "; }");
+  }
+  for (int value = 0; value < 25; ++value) {
+    cases.push_back("function main() -> int { let x = unknown_" +
+                    std::to_string(value) + "; return 0; }");
+  }
+
+  EXPECT_EQ(cases.size(), std::size_t(100));
+  for (std::size_t index = 0; index < cases.size(); ++index) {
+    auto result = compile(cases[index]);
+    if (index < 75) {
+      EXPECT(result.success);
+      EXPECT(result.translationUnit.has_value());
+    } else {
+      EXPECT(!result.success);
+      EXPECT(!result.translationUnit.has_value());
+      EXPECT(!result.renderedDiagnostics.empty());
+    }
+  }
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
