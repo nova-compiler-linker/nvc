@@ -1,0 +1,11 @@
+# lib_mod.nova — 被 multi_mod.nova 以 模块名::名字 访问的同包模块
+
+const answer: int = 42;
+
+function answer_value() -> int {
+    return answer;
+}
+
+function answer() -> int {
+    return answer_value();
+}

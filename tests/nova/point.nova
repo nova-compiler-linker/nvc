@@ -1,0 +1,23 @@
+# point.nova — 类字段写入、构造调用、string.format 一次性写入、字符串返回
+# （附录 D 验收清单）
+
+class point {
+    private { x: float; y: float; }
+    public {
+        function __constructor__($x: float, $y: float) {
+            x = $x;
+            y = $y;
+        }
+        function __to_string__() -> string {
+            let s: string;
+            s.format("({}, {})", x, y);
+            return s;
+        }
+    }
+}
+
+function main() -> int {
+    let p = point(1.5, 2.5);
+    println("point = {}", p);
+    return 0;
+}

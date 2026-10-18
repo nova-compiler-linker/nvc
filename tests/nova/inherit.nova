@@ -1,0 +1,31 @@
+# inherit.nova — &string const 收字面量、显式 super.__constructor__、
+# override、动态分派（附录 D 验收清单）
+
+class felid {
+    protected { name: string; }
+    public {
+        function __constructor__(n: &string const) {
+            name = n;
+        }
+        function cry() -> void {
+            println("a {} cries", name);
+        }
+    }
+}
+
+class tiger <- public felid {
+    public {
+        function __constructor__() {
+            super.__constructor__("tiger");
+        }
+        override function cry() -> void {
+            println("a tiger roars", name);
+        }
+    }
+}
+
+function main() -> int {
+    let t: felid = tiger();
+    t.cry();
+    return 0;
+}

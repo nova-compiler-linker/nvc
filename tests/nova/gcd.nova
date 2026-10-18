@@ -1,0 +1,16 @@
+# gcd.nova — 多目标交换、<>、%、入口（附录 D 验收清单）
+
+function gcd(a: int, b: int) -> int {
+    while b <> 0 {
+        a, b = b, a % b;
+    }
+    return a;
+}
+
+function main() -> int {
+    let x = 48;
+    let y = 36;
+    let g = gcd(x, y);
+    println("gcd = {}", g);
+    return 0;
+}

@@ -1,0 +1,26 @@
+# async_demo.nova — 协作式任务、await、生成器与流迭代
+
+async function double(x: int) -> int {
+    return x * 2;
+}
+
+async function count(n: int) -> int {
+    for i in range(n) {
+        yield i;
+    }
+}
+
+async function main() -> int {
+    let t = double(21);
+    let v = await t;
+    let acc = 0;
+    let s = count(4);
+    for e in s {
+        acc = acc + e;
+    }
+    println("v = {} acc = {}", v, acc);
+    if v + acc == 27 {
+        return 0;
+    }
+    return 1;
+}

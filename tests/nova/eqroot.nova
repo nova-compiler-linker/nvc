@@ -1,0 +1,20 @@
+# eqroot.nova — import math;、math::sqrt 限定名、match 条件模式分支、浮点运算
+# （附录 D 验收清单）
+
+import math;
+
+function main() -> int {
+    let a = 1.0;
+    let b = -3.0;
+    let c = 2.0;
+    let d = b * b - 4.0 * a * c;
+    let r = math::sqrt(d);
+    let x1 = (-b + r) / (2.0 * a);
+    let x2 = (-b - r) / (2.0 * a);
+    match x1 {
+        x1 > 0 => { println("positive root {}", x1); }
+        else => { println("non-positive root {}", x1); }
+    }
+    println("x2 = {}", x2);
+    return 0;
+}
