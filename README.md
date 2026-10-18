@@ -156,3 +156,7 @@ macOS 可先安装 `llvm@18`，将上述路径替换为 `$(brew --prefix llvm@18
 ## 许可证
 
 项目原创代码、文档与本次重绘的视觉资产采用 [Apache License 2.0](LICENSE)，归属说明见 [NOTICE](NOTICE)。第三方材料保留各自的许可证与来源说明，包括 [LLVM 上游测试材料](backend/tests/upstream/README.md)及其[许可证](backend/tests/upstream/LLVM-LICENSE.txt)。
+
+### CI 与二进制发布
+
+[CI 状态](https://github.com/nova-compiler-linker/nvc/actions/workflows/ci.yml) · [下载 Release](https://github.com/nova-compiler-linker/nvc/releases) · [平台、用法与验证范围](docs/releases.md)

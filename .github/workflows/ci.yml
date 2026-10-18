@@ -1,0 +1,133 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONUTF8: '1'
+jobs:
+  portable:
+    name: Binary / ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: ubuntu-24.04-x86_64
+          - os: macos-15
+            platform: macos-arm64
+          - os: windows-2022
+            platform: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure (Unix)
+        if: runner.os != 'Windows'
+        run: cmake -S . -B build/portable -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DBUILD_TESTING=ON
+      - name: Configure (Windows Clang)
+        if: runner.os == 'Windows'
+        run: cmake -S . -B build/portable -G "Visual Studio 17 2022" -T ClangCL -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build/portable --config Release --parallel 3
+      - name: Test
+        run: ctest --test-dir build/portable -C Release --output-on-failure --timeout 120
+      - name: Package and test extracted binaries
+        run: python tools/ci/package.py --build build/portable --platform ${{ matrix.platform }} --output build/packages
+      - name: Upload binary package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nvc-package-${{ matrix.platform }}
+          path: build/packages/*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.platform }}
+          path: build/portable/Testing/Temporary/
+          retention-days: 7
+  linux-delivery:
+    name: LLVM 18 native / ${{ matrix.preset }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [clang-debug, clang-release]
+    env:
+      NVC_LLVM_ROOT: /usr/lib/llvm-22
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Clang and LLVM 18
+        run: bash tools/ci/install-linux.sh
+      - name: Build LLVM 18 backend
+        run: |
+          cmake -S backend -B build/backend-llvm18 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++-22 -DLLVM_CONFIG_EXECUTABLE=/usr/bin/llvm-config-18 -DBUILD_TESTING=ON
+          cmake --build build/backend-llvm18 --parallel 3
+      - name: Run all five backend suites (native Linux)
+        run: ctest --test-dir build/backend-llvm18 --output-on-failure --timeout 240
+      - name: Build compiler with delivery checks
+        run: |
+          cmake --preset ${{ matrix.preset }} -DNVC_ENABLE_DELIVERY_TESTS=ON -DNVC_BACKEND_EXECUTABLE="$PWD/build/backend-llvm18/nova-llvm-backend" -DNVC_LLVM_AS=/usr/bin/llvm-as-18
+          cmake --build --preset ${{ matrix.preset }} --parallel 3
+      - name: Test source to assembly, ELF and native execution
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+      - name: Benchmark real Nova source to assembly
+        if: matrix.preset == 'clang-release'
+        run: python3 benchmarks/run.py --compiler build/clang-release/nvc --backend build/backend-llvm18/nova-llvm-backend --llvm-bin /usr/lib/llvm-18/bin --host-clang clang++-22 --output build/benchmark-end-to-end
+      - name: Upload benchmark evidence and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delivery-${{ matrix.preset }}
+          path: |
+            build/benchmark-end-to-end/
+            build/backend-llvm18/Testing/Temporary/
+            build/${{ matrix.preset }}/Testing/Temporary/
+          retention-days: 14
+  sanitizers:
+    name: AddressSanitizer and UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/install-linux.sh
+      - name: Build every compiler component with sanitizers
+        run: |
+          cmake -S . -B build/sanitizers -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=clang++-22 -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" -DBUILD_TESTING=ON
+          cmake --build build/sanitizers --parallel 3
+      - run: ctest --test-dir build/sanitizers --output-on-failure --timeout 180
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sanitizer-logs
+          path: build/sanitizers/Testing/Temporary/
+          retention-days: 7
+  assets:
+    name: Documentation and visual assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tools/ci/check-assets.py

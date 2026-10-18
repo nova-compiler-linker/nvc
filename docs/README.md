@@ -1,5 +1,6 @@
 # 文档索引
 
+- [CI 与三平台二进制发布](releases.md)：验证范围、下载包与当前目标限制。
 - [语言规范](spec/README.md)：唯一语言实施规范来源。
 - [前端交付说明](frontend/handoff.md)：实际输出、API、测试与限制。
 - [统一编译入口与 AST 交接](frontend/contract-status.md)：共享类型、驱动与验收边界。
