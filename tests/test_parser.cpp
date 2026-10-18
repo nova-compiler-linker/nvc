@@ -211,4 +211,25 @@ TEST(slice_suffix) {
   EXPECT_EQ(fn->body->statements[1]->kind, StmtKind::Return);
 }
 
+TEST(parser_recovers_after_multiple_bad_declarations) {
+  auto r = parse(
+      "function broken( -> int { return ; }\n"
+      "const = ;\n"
+      "function valid() -> int { return 1; }\n");
+  EXPECT(!r.ok());
+  EXPECT(r.output != nullptr);
+  EXPECT(r.output->module != nullptr);
+}
+
+TEST(empty_and_comment_only_modules_remain_safe) {
+  auto empty = parse("");
+  EXPECT(empty.ok());
+  EXPECT(empty.output->module != nullptr);
+  EXPECT(empty.output->module->decls.empty());
+
+  auto comments = parse("# comment\n# another comment\n");
+  EXPECT(comments.ok());
+  EXPECT(comments.output->module->decls.empty());
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
