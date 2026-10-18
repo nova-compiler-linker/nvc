@@ -542,4 +542,13 @@ TEST(twenty_five_invalid_name_cases) {
   }
 }
 
+TEST(source_manager_empty_buffer_has_stable_position) {
+  SourceManager sources;
+  const FileIndex file = sources.addFile("empty.nova", "");
+  const LineCol position = sources.lineCol(file, 0);
+  EXPECT_EQ(position.line, std::uint32_t(1));
+  EXPECT_EQ(position.column, std::uint32_t(1));
+  EXPECT_EQ(sources.textInRange(file, 0, 0), std::string());
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
