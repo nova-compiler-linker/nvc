@@ -1027,8 +1027,9 @@ BorrowFact* Sema::factForPlace(Expr* place) {
     }
     case ExprKind::Field:
     case ExprKind::Index: {
-      Expr* obj = static_cast<Field*>(place)->object;
-      if (place->kind == ExprKind::Index) obj = static_cast<Index*>(place)->object;
+      Expr* obj = place->kind == ExprKind::Field
+                      ? static_cast<Field*>(place)->object
+                      : static_cast<Index*>(place)->object;
       BorrowFact* ownerFact = obj ? obj->info.borrow : nullptr;
       BorrowFact* f = makeFact(BorrowOrigin::HeapInterior,
                                ownerFact ? ownerFact->rootDecl : nullptr, obj,
