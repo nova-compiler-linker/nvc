@@ -551,4 +551,15 @@ TEST(source_manager_empty_buffer_has_stable_position) {
   EXPECT_EQ(sources.textInRange(file, 0, 0), std::string());
 }
 
+TEST(source_manager_preserves_registered_paths) {
+  SourceManager sources;
+  const FileIndex first = sources.addFile("dir/main.nova", "x");
+  const FileIndex second = sources.addFile("dir/main.nova", "y");
+  EXPECT_EQ(sources.fileCount(), std::size_t(2));
+  EXPECT_EQ(sources.displayPath(first), std::string("dir/main.nova"));
+  EXPECT_EQ(sources.displayPath(second), std::string("dir/main.nova"));
+  EXPECT_EQ(sources.content(first), std::string("x"));
+  EXPECT_EQ(sources.content(second), std::string("y"));
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
