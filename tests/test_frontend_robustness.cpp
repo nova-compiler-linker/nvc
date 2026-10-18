@@ -610,4 +610,13 @@ TEST(frontend_reports_missing_main_without_partial_contract) {
   EXPECT(!result.renderedDiagnostics.empty());
 }
 
+TEST(frontend_rejects_duplicate_main_definitions) {
+  auto result = compile(
+      "function main() -> int { return 0; } "
+      "function main() -> int { return 1; }");
+  EXPECT(!result.success);
+  EXPECT(!result.translationUnit.has_value());
+  EXPECT(!result.renderedDiagnostics.empty());
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
