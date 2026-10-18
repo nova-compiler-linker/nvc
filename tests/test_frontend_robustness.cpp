@@ -707,4 +707,15 @@ TEST(frontend_accepts_nested_block_scopes) {
   EXPECT(result.translationUnit->scopes.size() >= std::size_t(3));
 }
 
+TEST(frontend_accepts_multiple_memory_modules_with_imports) {
+  auto result = compile({
+      {"main.nova", "import helper; function main() -> int { return helper::value; }"},
+      {"helper.nova", "const value: int = 4;"},
+  });
+  EXPECT(result.success);
+  EXPECT(result.translationUnit.has_value());
+  if (!result.success) return;
+  EXPECT(result.translationUnit->modules.size() >= std::size_t(4));
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
