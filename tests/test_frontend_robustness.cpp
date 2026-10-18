@@ -570,4 +570,11 @@ TEST(source_manager_handles_lone_carriage_returns) {
   EXPECT_EQ(sources.lineCol(file, 4).line, std::uint32_t(3));
 }
 
+TEST(source_manager_normalizes_tabs_only_for_diagnostic_text) {
+  SourceManager sources;
+  const FileIndex file = sources.addFile("tabs.nova", "a\tb\n");
+  EXPECT_EQ(sources.content(file), std::string("a\tb\n"));
+  EXPECT_EQ(sources.textInRange(file, 0, 4), std::string("a b "));
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
