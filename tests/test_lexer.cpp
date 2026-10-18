@@ -206,4 +206,20 @@ TEST(keywords_complete) {
   EXPECT_EQ(keywords, 40);
 }
 
+TEST(malformed_literals_report_lexical_errors) {
+  EXPECT(hasError(lex("\"unterminated")));
+  EXPECT(hasError(lex("'ab'")));
+  EXPECT(hasError(lex("\"bad\\q\"")));
+}
+
+TEST(whitespace_variants_are_ignored) {
+  auto r = lex(" \t\r\n let\r\n value\t=\t42 ; ");
+  EXPECT(!hasError(r));
+  int identifiers = 0;
+  for (const Token& token : r.tokens) {
+    if (token.kind == TokKind::Identifier && token.text == "value") ++identifiers;
+  }
+  EXPECT_EQ(identifiers, 1);
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
