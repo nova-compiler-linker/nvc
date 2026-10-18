@@ -1026,6 +1026,10 @@ void Sema::ensureDefaultConstructor(ClassDecl* klass) {
     selfRef->var = klass->initializerSelf;
     selfRef->span = klass->decl->span;
     selfRef->synthesized = true;
+    selfRef->info.type = klass->initializerSelf->type;
+    selfRef->info.category = Category::Place;
+    selfRef->info.access = {true, true, true};
+    selfRef->info.borrow = factForPlace(selfRef);
     Expr* selfVal = wrapRead(selfRef);
     Call* superCall = ctx.make<Call>();
     superCall->kind = ExprKind::Call;

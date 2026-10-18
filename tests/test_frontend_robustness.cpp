@@ -271,4 +271,123 @@ TEST(repeated_compilation_does_not_leak_frontend_state) {
             second.translationUnit->statements.size());
 }
 
+TEST(valid_feature_matrix_compiles_without_partial_output) {
+  const std::vector<std::string> programs = {
+      "function main() -> int { return 1 + 2 * 3; }",
+      "function main() -> int { let x = 1; let y = 2.0; let z: float = x + y; return 0; }",
+      "function main() -> int { let c = 'a'; return int(c); }",
+      "function main() -> int { let a = [1, 2, 3]; return a.length(); }",
+      "function main() -> int { let a: array[int | 2,2] = [[1, 2], [3, 4]]; return a[1,0]; }",
+      "function main() -> int { let s = \"abc\"; let v = s[0:2]; return v.length(); }",
+      "function main() -> int { let x = true and false or true; return 0; }",
+      "function main() -> int { let x = 1; if x == 1 { return 1; } else { return 0; } }",
+      "function main() -> int { let x = 2; match x { 1 => { return 1; } else => { return 0; } } }",
+      "function main() -> int { let x = 0; while x < 3 { x = x + 1; } return x; }",
+      "function main() -> int { let x = 0; for i in range(0, 3) { x = x + i; } return x; }",
+      "function main() -> int { let a = [1, 2]; for x in a { println(\"{}\", x); } return 0; }",
+      "function main() -> int { let s = \"abc\"; for c in s { println(\"{}\", c); } return 0; }",
+      "function inc(x: int) -> int { return x + 1; } function main() -> int { return inc(1); }",
+      "function read(x: &int const) -> int { return x; } function main() -> int { return read(1); }",
+      "function set(x: &int) -> void { x = 1; } function main() -> int { let x = 0; set(x); return x; }",
+      "function main() -> int { let x: int; input(x); return x; }",
+      "function main() -> int { let x: int; if input_int(x) { return x; } return 0; }",
+      "function main() -> int { let s: string; s.format(\"value {}\", 1); return s.length(); }",
+      "async function work() -> int { return 1; } async function main() -> int { let t = work(); return await t; }",
+      "async function stream() -> int { yield 1; yield 2; } async function main() -> int { for x in stream() { return x; } return 0; }",
+      "class Base { public { function cry() -> void { println(\"base\"); } } } "
+      "class Child <- public Base { public { override function cry() -> void { println(\"child\"); } } } "
+      "function main() -> int { let x: Base = Child(); x.cry(); return 0; }",
+      "class Box { public { value: int; function __constructor__(x: int) { value = x; } } } "
+      "function main() -> int { let b = Box(1); return b.value; }",
+      "function main() -> int { let a = 1; let b = 2; a, b = b, a; return a; }",
+  };
+  for (const std::string& source : programs) {
+    auto result = compile(source);
+    EXPECT(result.success);
+    EXPECT(result.translationUnit.has_value());
+  }
+}
+
+TEST(invalid_feature_matrix_rejects_without_partial_output) {
+  const std::vector<std::string> programs = {
+      "function main() -> int { return true; }",
+      "function main() -> int { let x: bool = 1; return 0; }",
+      "function main() -> int { let x: int; return x; }",
+      "function main() -> int { let x = 1; x = 2.0; return 0; }",
+      "function main() -> int { const x: int = 1; x = 2; return 0; }",
+      "function main() -> int { let x = 1; return x(); }",
+      "function main() -> int { let x = [1, 2]; return x[3][0]; }",
+      "function main() -> int { let x = [[1], [2, 3]]; return 0; }",
+      "function main() -> int { let x = \"abc\"; x[0] = 'x'; return 0; }",
+      "function main() -> int { return none; }",
+      "function main() -> int { none; return 0; }",
+      "function main() -> int { continue; return 0; }",
+      "function main() -> int { break; return 0; }",
+      "function main() -> int { for x in 1 { return 0; } return 0; }",
+      "function main() -> int { for x in range(1, 2, 0.5) { } return 0; }",
+      "function main() -> int { let x = 1; if x { return 0; } return 0; }",
+      "function main() -> int { let x: int; input_int(x); return x; }",
+      "function main() -> int { let x: int; if input_int(x) { } return x; }",
+      "function main() -> int { let x: int; let y: &int = x; return 0; }",
+      "function main() -> int { let x = 1; let y: &int = 1; return 0; }",
+      "function main() -> int { let a: &array; return a[0]; }",
+      "function main() -> int { let a: &array; for x in a { } return 0; }",
+      "function main() -> int { await 1; return 0; }",
+      "function main() -> int { yield 1; return 0; }",
+      "async function stream() -> int { yield; } function main() -> int { return 0; }",
+      "function f() -> int { if true { return 1; } }",
+      "function main() -> int { let x = unknown_name; return 0; }",
+      "function main() -> int { return missing(1); }",
+      "function main() -> int { let x = 1; x.y; return 0; }",
+  };
+  for (const std::string& source : programs) {
+    auto result = compile(source);
+    EXPECT(!result.success);
+    EXPECT(!result.translationUnit.has_value());
+    EXPECT(!result.renderedDiagnostics.empty());
+  }
+}
+
+TEST(contract_recursive_payload_references_are_valid) {
+  auto result = compile(
+      "function helper(x: int) -> int { return x + 1; }\n"
+      "function main() -> int {\n"
+      "  let a = [1, 2];\n"
+      "  let b = if a.length() > 0 { helper(a[0]) } else { 0 };\n"
+      "  match b { 1 => { return helper(b); } else => { return 0; } }\n"
+      "}");
+  EXPECT(result.success);
+  if (!result.success) return;
+  const auto& tu = *result.translationUnit;
+  for (const auto& expression : tu.expressions) {
+    if (std::holds_alternative<cu::ReadExpr>(expression.payload)) {
+      EXPECT(validId(std::get<cu::ReadExpr>(expression.payload).place.value,
+                     tu.expressions.size()));
+    } else if (std::holds_alternative<cu::BinaryExpr>(expression.payload)) {
+      const auto& binary = std::get<cu::BinaryExpr>(expression.payload);
+      EXPECT(validId(binary.left.value, tu.expressions.size()));
+      EXPECT(validId(binary.right.value, tu.expressions.size()));
+    } else if (std::holds_alternative<cu::BlockExpr>(expression.payload)) {
+      const auto& block = std::get<cu::BlockExpr>(expression.payload);
+      EXPECT(validId(block.scope.value, tu.scopes.size()));
+      for (const auto& statement : block.statements) {
+        EXPECT(validId(statement.value, tu.statements.size()));
+      }
+      if (block.tail) EXPECT(validId(block.tail->value, tu.expressions.size()));
+    } else if (std::holds_alternative<cu::IfExpr>(expression.payload)) {
+      const auto& branch = std::get<cu::IfExpr>(expression.payload);
+      EXPECT(validId(branch.condition.value, tu.expressions.size()));
+      EXPECT(validId(branch.then_block.value, tu.expressions.size()));
+      if (branch.else_branch) EXPECT(validId(branch.else_branch->value, tu.expressions.size()));
+    } else if (std::holds_alternative<cu::MatchExpr>(expression.payload)) {
+      const auto& match = std::get<cu::MatchExpr>(expression.payload);
+      EXPECT(validId(match.subject.value, tu.expressions.size()));
+      for (const auto& arm : match.arms) {
+        EXPECT(validId(arm.body.value, tu.expressions.size()));
+      }
+      if (match.else_block) EXPECT(validId(match.else_block->value, tu.expressions.size()));
+    }
+  }
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
