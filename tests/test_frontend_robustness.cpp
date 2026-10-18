@@ -663,4 +663,19 @@ TEST(contract_primary_module_reference_is_valid) {
   }
 }
 
+TEST(contract_module_names_follow_memory_paths) {
+  auto result = compile({{"alpha.nova", "function main() -> int { return 0; }"},
+                         {"beta.nova", "const value: int = 1;"}});
+  EXPECT(result.success);
+  if (!result.success) return;
+  bool sawAlpha = false;
+  bool sawBeta = false;
+  for (const auto& module : result.translationUnit->modules) {
+    sawAlpha = sawAlpha || module.module_name == "alpha";
+    sawBeta = sawBeta || module.module_name == "beta";
+  }
+  EXPECT(sawAlpha);
+  EXPECT(sawBeta);
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
