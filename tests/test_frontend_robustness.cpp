@@ -644,12 +644,12 @@ TEST(contract_marks_semantic_checks_as_enabled) {
   EXPECT(result.success);
   if (!result.success) return;
   const auto& checks = result.translationUnit->checks;
-  EXPECT(checks.types);
-  EXPECT(checks.borrows);
-  EXPECT(checks.control_flow);
-  EXPECT(checks.initialization);
-  EXPECT(checks.overload_resolution);
-  EXPECT(checks.contract_ids);
+  EXPECT(checks.names_and_types);
+  EXPECT(checks.overloads_and_access);
+  EXPECT(checks.definite_initialization);
+  EXPECT(checks.static_borrow_lifetimes);
+  EXPECT(checks.control_flow_and_returns);
+  EXPECT(checks.async_usage);
 }
 
 TEST(contract_primary_module_reference_is_valid) {
