@@ -652,4 +652,15 @@ TEST(contract_marks_semantic_checks_as_enabled) {
   EXPECT(checks.contract_ids);
 }
 
+TEST(contract_primary_module_reference_is_valid) {
+  auto result = compile("function main() -> int { return 0; }");
+  EXPECT(result.success);
+  if (!result.success) return;
+  const auto& tu = *result.translationUnit;
+  EXPECT(!tu.primary_modules.empty());
+  for (const auto module : tu.primary_modules) {
+    EXPECT(validId(module.value, tu.modules.size()));
+  }
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
