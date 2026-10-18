@@ -603,4 +603,11 @@ TEST(frontend_keeps_contract_files_in_registration_order) {
   EXPECT_EQ(files[2].display_path, std::string("main.nova"));
 }
 
+TEST(frontend_reports_missing_main_without_partial_contract) {
+  auto result = compile("function helper() -> int { return 1; }");
+  EXPECT(!result.success);
+  EXPECT(!result.translationUnit.has_value());
+  EXPECT(!result.renderedDiagnostics.empty());
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
