@@ -639,4 +639,17 @@ TEST(contract_exposes_expected_version_and_baseline) {
   EXPECT_EQ(tu.semantic_baseline, std::string("nova-spec-merged-2.0-2026-10-15"));
 }
 
+TEST(contract_marks_semantic_checks_as_enabled) {
+  auto result = compile("function main() -> int { return 0; }");
+  EXPECT(result.success);
+  if (!result.success) return;
+  const auto& checks = result.translationUnit->checks;
+  EXPECT(checks.types);
+  EXPECT(checks.borrows);
+  EXPECT(checks.control_flow);
+  EXPECT(checks.initialization);
+  EXPECT(checks.overload_resolution);
+  EXPECT(checks.contract_ids);
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
