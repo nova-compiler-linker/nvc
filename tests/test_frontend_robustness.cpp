@@ -639,6 +639,19 @@ TEST(contract_exposes_expected_version_and_baseline) {
   EXPECT_EQ(tu.semantic_baseline, std::string("nova-spec-merged-2.0-2026-10-15"));
 }
 
+TEST(memory_compile_preserves_custom_package_metadata) {
+  auto result = compileFrontendFromMemory(
+      {{"custom.nova", "function main() -> int { return 0; }"}}, "custom.package");
+  EXPECT(result.success);
+  if (!result.success) return;
+  EXPECT_EQ(result.translationUnit->semantic_baseline, std::string("nova-spec-merged-2.0-2026-10-15"));
+  bool sawPackage = false;
+  for (const auto& module : result.translationUnit->modules) {
+    sawPackage = sawPackage || module.package_name == "custom.package";
+  }
+  EXPECT(sawPackage);
+}
+
 TEST(contract_marks_semantic_checks_as_enabled) {
   auto result = compile("function main() -> int { return 0; }");
   EXPECT(result.success);
