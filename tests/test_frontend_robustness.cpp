@@ -699,4 +699,12 @@ TEST(contract_node_tables_use_one_based_ids) {
   for (const auto& statement : tu.statements) EXPECT(statement.node.id.value > 0);
 }
 
+TEST(frontend_accepts_nested_block_scopes) {
+  auto result = compile(
+      "function main() -> int { let x = 1; if x > 0 { let y = 2; return y; } return x; }");
+  EXPECT(result.success);
+  if (!result.success) return;
+  EXPECT(result.translationUnit->scopes.size() >= std::size_t(3));
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
