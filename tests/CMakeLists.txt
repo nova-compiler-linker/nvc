@@ -1,4 +1,4 @@
-foreach(suite IN ITEMS lexer parser sema contract frontend_robustness)
+foreach(suite IN ITEMS lexer parser sema contract frontend_robustness frontend_fuzz)
   add_executable(test_${suite} test_${suite}.cpp)
   target_link_libraries(test_${suite} PRIVATE nova_frontend)
   add_test(NAME ${suite} COMMAND test_${suite})

@@ -11,10 +11,15 @@ endif()
 
 option(NVC_ENABLE_WERROR "Treat warnings as errors" OFF)
 option(NVC_BUILD_TESTS "Build unit and integration tests" ON)
+option(NVC_ENABLE_SANITIZERS "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 if(NVC_ENABLE_WERROR)
   add_compile_options(-Werror)
+endif()
+if(NVC_ENABLE_SANITIZERS)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
 endif()
 
 # ---------------------------------------------------------------------------
