@@ -550,7 +550,8 @@ TEST(empty_module_produces_stable_empty_contract) {
   EXPECT(r.success);
   EXPECT(r.translationUnit.has_value());
   EXPECT(allDiagnostics(r).empty());
-  EXPECT(r.translationUnit->declarations.empty());
+  EXPECT(!r.translationUnit->files.empty());
+  EXPECT(!r.translationUnit->modules.empty());
 }
 
 TEST(boolean_operator_operands_are_checked) {
