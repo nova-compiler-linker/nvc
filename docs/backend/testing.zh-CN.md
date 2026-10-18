@@ -4,7 +4,7 @@
 
 ## 1. 官方 LLVM 18 测试语料
 
-从 [LLVM 官方仓库 llvmorg-18.1.8](https://github.com/llvm/llvm-project/tree/llvmorg-18.1.8/llvm/test/CodeGen/X86) 取回并保存了 **12 份未经修改的原始 `.ll` 文件**，详见 [来源、许可及使用限制](../tests/upstream/README.md)。
+从 [LLVM 官方仓库 llvmorg-18.1.8](https://github.com/llvm/llvm-project/tree/llvmorg-18.1.8/llvm/test/CodeGen/X86) 取回并保存了 **12 份未经修改的原始 `.ll` 文件**，详见 [来源、许可及使用限制](../../backend/tests/upstream/README.md)。
 
 | 官方测试文件 | 主要涉及场景 | 本后端预期 |
 |---|---|---|
@@ -53,7 +53,7 @@
 
 - 原有冒烟测试从 **11 项扩展到 18 项**：新增无效输入保留原有目标文件、DataLayout 不匹配后保留旧产物、成功后替换产物、硬链接/软链接输入输出别名拒绝、目标目录不存在、错误优化等级等。
 - **LLVM 官方 llc-18 差分测试**：对前述 10 份 x86-64 LLVM 官方 IR 分别使用 `--opt 0` 和 `--opt 2`，独立调用 Nova 后端和 `llc-18`，共进行 **20 组比对**；检查 ELF64/x86-64、ET_REL 属性及对外导出的已定义符号集合一致。
-- **真正的 C++ 内存接口测试**：通过 [examples/inprocess.cpp](../examples/inprocess.cpp) 中的 `llvm::IRBuilder` 构建 `llvm::Module`，直接链接并调用 `nova_backend_codegen` 静态库生成 `.o`，使用 Clang + LLD 链接可执行文件，检查退出码 42。此测试不经过后端 CLI，也不把 IR 先输出成 `.ll`。
+- **真正的 C++ 内存接口测试**：通过 [examples/inprocess.cpp](../../backend/examples/inprocess.cpp) 中的 `llvm::IRBuilder` 构建 `llvm::Module`，直接链接并调用 `nova_backend_codegen` 静态库生成 `.o`，使用 Clang + LLD 链接可执行文件，检查退出码 42。此测试不经过后端 CLI，也不把 IR 先输出成 `.ll`。
 
 差分测试**不是**逐字节比较目标文件，也没有运行上游的所有 `lit/FileCheck` 指令级断言，更不是 Nova 语言语义证明；对 `llc-18` 的比较仅涵盖对象格式和导出符号。
 

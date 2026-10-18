@@ -53,4 +53,4 @@
 
 两种对接方案：[LLVM IR 文件交接与内存模块 C++ API](integration.zh-CN.md)。
 
-返回：[后端使用说明（中文）](../README.zh-CN.md) | [English](../README.md)。
+返回：[后端使用说明（中文）](README.zh-CN.md) | [English](README.md)。

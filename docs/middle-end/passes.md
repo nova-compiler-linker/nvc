@@ -67,9 +67,21 @@
 
 以上能力名称对应 LLVM 的 Pass 功能目录；LLVM 官方同时说明该目录更新并不频繁，外部工具实际识别列表需按其版本查询。[LLVM Passes](https://llvm.org/docs/Passes.html)
 
+## 实施与复验顺序
+
+这是开发与复验顺序，不是最终优化管线；每项通过编译及对应测试后继续下一项。
+
+1. 死代码：dce → adce → globaldce → strip-dead-prototypes。
+2. 内存：basic-aa → memdep → dse → mem2reg 复验 → sroa（先具备聚合 IR）。
+3. 支配关系：domtree 复验 → postdomtree。
+4. 循环：loops → loop-simplify → loop-rotate → scalar-evolution → da → licm → indvars → loop-unroll。
+5. 其余：instcombine → simplifycfg → sccp → gvn → reassociate → basiccg → function-attrs → ipsccp → inline → tailcallelim → globalopt → deadargelim → constmerge → internalize → strip-dead-debug-info → instnamer。
+
+verify 持续执行；不按登记顺序定义正式优化等级。
+
 ## 5. 当前实现状态
 
-已建立自研 Pass 注册器、函数/模块分析管理器与可运行管线。**36 项均有当前 IR 子集的首版实现及对应测试**；这是首版覆盖验收，不表示复现 LLVM 的全部语义和输入范围。实施顺序以仓库 README 的阶段计划为准，每项单独编译验证。
+已建立自研 Pass 注册器、函数/模块分析管理器与可运行管线。**36 项均有当前 IR 子集的首版实现及对应测试**；这是首版覆盖验收，不表示复现 LLVM 的全部语义和输入范围。实施顺序遵循 AGENTS.md 的死代码、内存、支配关系、循环、其余项阶段，每项单独编译验证。
 
 | 注册名 | 当前能力 | 边界与失效 |
 |---|---|---|

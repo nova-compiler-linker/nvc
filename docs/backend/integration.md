@@ -17,7 +17,7 @@ The linker command assumes a C-compatible `main` and all required Runtime symbol
 
 ## B. Native in-process LLVM 18 API (implemented, tested)
 
-If the middle-end has an actual `llvm::Module`, link the `nova_backend_codegen` static library and use the [public API](../include/nova/backend/CodeGen.h):
+If the middle-end has an actual `llvm::Module`, link the `nova_backend_codegen` static library and use the [public API](../../backend/include/nova/backend/CodeGen.h):
 
 ```cpp
 nova::backend::CodeGenOptions options;
@@ -27,7 +27,7 @@ if (llvm::Error error =
 }
 ```
 
-`emitModule(module, llvm::raw_pwrite_stream&, options)` accepts caller-managed streams. The [in-process example](../examples/inprocess.cpp) constructs LLVM IR via IRBuilder and is linked/executed by the automated test. The module is mutated by codegen; its LLVMContext must outlive it, and callers must handle llvm::Error. This API cannot accept a custom IR structure without conversion to an actual LLVM module. Use consistent LLVM 18 headers and libraries.
+`emitModule(module, llvm::raw_pwrite_stream&, options)` accepts caller-managed streams. The [in-process example](../../backend/examples/inprocess.cpp) constructs LLVM IR via IRBuilder and is linked/executed by the automated test. The module is mutated by codegen; its LLVMContext must outlive it, and callers must handle llvm::Error. This API cannot accept a custom IR structure without conversion to an actual LLVM module. Use consistent LLVM 18 headers and libraries.
 
 ## Required shared contract
 

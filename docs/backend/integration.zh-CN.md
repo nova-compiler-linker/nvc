@@ -1,6 +1,6 @@
 # Nova 中后端对接指南：两种实际可用方案（v0.2）
 
-> 给中端开发者；[English summary](integration.md) · [公开头文件](../include/nova/backend/CodeGen.h) · [直接传递 llvm::Module 的示例](../examples/inprocess.cpp)。
+> 给中端开发者；[English summary](integration.md) · [公开头文件](../../backend/include/nova/backend/CodeGen.h) · [直接传递 llvm::Module 的示例](../../backend/examples/inprocess.cpp)。
 
 ## 通用输入契约
 
@@ -57,7 +57,7 @@ if (llvm::Error error =
 }
 ```
 
-这**不是设计中的伪 API**，而是已实现的公开接口。在 [`examples/inprocess.cpp`](../examples/inprocess.cpp) 中有通过 `llvm::IRBuilder` 直接构建模块、生成目标文件并由测试链接运行的实际案例。
+这**不是设计中的伪 API**，而是已实现的公开接口。在 [`examples/inprocess.cpp`](../../backend/examples/inprocess.cpp) 中有通过 `llvm::IRBuilder` 直接构建模块、生成目标文件并由测试链接运行的实际案例。
 
 同一头文件还提供：
 

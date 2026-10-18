@@ -1,104 +1,53 @@
 # NVC
 
-Nova 编译器中端，C++17 自研，目标优先 x86-64。语言实施规范仅取自 docs/spec/，冲突优先第 2、3、4 章。
+Nova 编译器，采用 C++17。前端、中端与 LLVM 18 后端已合并到同一仓库，
+当前保留各模块入口；前中端适配和真实 Nova 源码端到端编译仍需后续联调。
 
-开发范围见 AGENTS.md；AST 交接契约与 36 项 Pass 保留集分别位于：
+## 构建与测试
 
-- docs/middle-end/Nova-AST交接契约-单文件版.md
-- docs/middle-end/passes.md
+默认构建前端、自研中端和公共诊断模块，要求 Clang、CMake 3.21 及以上：
 
-本轮实施顺序（每完成一个 Pass，先用 clang-debug 编译并运行对应测试，再继续下一项）：
+```sh
+cmake --preset clang-debug
+cmake --build --preset clang-debug --parallel
+ctest --preset clang-debug
+```
 
-1. 死代码：dce → adce → globaldce → strip-dead-prototypes。
-2. 内存优化：basic-aa → memdep → dse → mem2reg 复验 → sroa（先补聚合 IR）。
-3. 支配关系：domtree 复验 → postdomtree。
-4. 循环：loops → loop-simplify → loop-rotate → scalar-evolution → da → licm → indvars → loop-unroll。
-5. 其余项：instcombine → simplifycfg → sccp → gvn → reassociate → basiccg → function-attrs → ipsccp → inline → tailcallelim → globalopt → deadargelim → constmerge → internalize → strip-dead-debug-info → instnamer。
+Release 对应使用 `clang-release` 预设。命令均在仓库根目录执行。
+`NVC_BUILD_FRONTEND`、`NVC_BUILD_MIDDLE` 默认开启，可分别关闭。
+`BUILD_TESTING=OFF` 可关闭测试；`NVC_BUILD_TESTS=OFF` 只关闭前端测试。
+自定义 Clang 安装可通过 `NVC_LLVM_ROOT` 选择。
 
-verify 在各阶段持续执行。上述是实施顺序，不是最终优化执行管线；分析依赖可在转换内部调用已有能力。需要新的 IR 能力时先补真实数据结构和测试，不注册空实现。不扩充已确认的 36 项范围。
+后端默认不构建，需要 LLVM 18 开发环境及当前支持的 x86-64 Linux 主机：
 
-公共报错模块独立位于 [diagnostics/](diagnostics/README.md)：支持错误宏表、UTF-8 源码位置、范围标记、关联说明、修复建议、阶段上下文、文本/JSON 输出及外置中文/英文语言包。核心可单独构建，只依赖 C++17 标准库；中端校验器与逐项 Pass 接入位于可选适配目标中。原有中端 API 和后端分支均保持原状，主管线通过包装调用接入。接入示例与语言包格式见该目录文档。
+```sh
+cmake -S backend -B build/backend -DCMAKE_BUILD_TYPE=Release
+cmake --build build/backend --parallel
+ctest --test-dir build/backend --output-on-failure
+```
 
-当前底层 IR 支持整数/浮点常量与运算、opaque ptr、聚合值与存取、动态字节地址计算、直接/间接调用、phi 和控制流，以及 use-def/支配关系/调用 ABI 校验。Typed AST lowering 位于 include/nvc/lowering/、lib/lowering/，主管线入口是 compile(unit, options, passes)。已生成检查算术/转换/索引、引用/视图、对象/虚调用/构造、数组/字符串、async/generator 状态机与结构化任务等待。具体边界、调用示例和验收说明见 [lowering.md](docs/middle-end/lowering.md)，物理协议见 [runtime-abi-v1.md](docs/middle-end/runtime-abi-v1.md)。
+在统一入口配置 `-DNVC_BUILD_BACKEND=ON` 可加入后端。
+后端依赖只链接到后端目标，自研中端不引入 LLVM 库。
+构建宿主与生成 IR 的目标配置分别指定，不能从宿主推断交付目标。
 
-36 项 Pass 均已接入当前 IR 子集的首版实现，并按上述顺序逐项完成 Debug 编译和测试。注册表与保留表逐项核对，分析、转换和实用项都有实际能力测试；另有全部 36 项组合运行的行为测试。各项实现边界见 docs/middle-end/passes.md，不代表复现 LLVM 全部行为。
+## 代码与文档
 
-mem2reg 将入口块中不逃逸、非 volatile、读取前必有写入的标量栈槽提升为 SSA，支持分支、循环和重复 CFG 边；按活跃性插入 phi。不能安全提升的槽保留，不补零或 undef，包括未初始化读取、不可达使用，以及需要从不可达前驱补齐 phi 的情况。具体范围与验收记录见 docs/middle-end/passes.md。
+- 前端：`include/nova/`、`src/`；[交付说明](docs/frontend/handoff.md)。
+- 中端：`include/nvc/`、`lib/`；[构建与能力](docs/middle-end/README.md)。
+- 后端：`backend/`；[构建与测试](docs/backend/README.zh-CN.md)。
+- 公共诊断：`diagnostics/`；[API 与语言包](docs/diagnostics/README.md)。
+- 基准：`benchmarks/`；[运行与参考结果](docs/benchmarks/README.md)。
+- [文档索引](docs/README.md)、[语言规范](docs/spec/README.md)、[AST 交接现状](docs/frontend/contract-status.md)。
 
-全局对象支持常量求值的整数/浮点、字符串、矩形数组（含字符串重定位）及外部声明；动态全局初始化和 TLS 不在当前交付子集。内部函数的过程间变换仍按 passes.md 的受限能力实现。internalize 必须有调用方给出的完整导出表；Nova 主管线同时保留公共函数与公共全局对象。
+语言规则只取自 `docs/spec/`，冲突优先语言第 2、3、4 章。
+生产 Runtime、接口适配与端到端验收尚未完成，各模块测试不代表整条编译链验收。
 
-调试记录目前为中端内存中的引用图，支持引用环、函数/指令根和无用记录清理；尚未实现 LLVM !dbg/DWARF 序列化。诊断源位置单独保存，克隆指令时保留，文本中以注释显示，不以调试记录替代运行时 trap 所需的位置参数。
+## 合并历史
 
-交付 profile 必须显式选择 x86_64-unknown-linux-gnu / ELF，不从构建宿主推断。nvc-lower-demo 生成 LLVM 18 兼容文本与配对清单，tools/backend_bridge.py 调用现有后端；tools/build-backend.sh 在支持的主机上构建后端分支的原样快照。没有改动后端分支，也不把 LLVM 链接到自研中端。旧的 ir/pass 示例仍是基础设施演示，不是完整 Nova 前端。
+临时 `merge` 分支通过普通合并保留三方原提交，固定输入为：
 
-生产 Runtime、前端真实 AST 和 LLVM 18 后端实际联调须由联合环境验收；测试 Runtime 不实现生产 GC、完整标准库或输入。正式优化等级映射尚未冻结，不把全部 Pass 的登记顺序当优化等级。
+- 前端：`0d63a7798144ffab1c4fff4c6c44663b4bc94a26`。
+- 中端：`40b0b497ae8f64ffc92efcbbbb052dccdba77449`。
+- 后端：`2a233a24b045cb64333bfd9145ce601bbe5b68cb`。
 
-基准入口见 [benchmarks/README.md](benchmarks/README.md)：三个独立参考结果内核，区分 Typed AST lowering、优化和宿主执行时间。LLVM CodeGen 的 .ll 适合回归；整程序性能优先借鉴 llvm-test-suite，迁移为 Nova 后需重新核对语义与参考输出。
-
-开发工具链为 Clang、CMake/CTest、LLDB，要求 CMake 3.21 及以上。macOS 可通过 Homebrew 安装当前稳定版：
-
-    brew install llvm lldb cmake
-
-macOS 的 Clang 和 LLDB 优先采用 Homebrew 的稳定路径；也可在首次配置前设置 NVC_LLVM_ROOT 指向其他 LLVM 安装前缀。切换编译器安装后应删除对应构建目录并重新配置，避免沿用旧 CMake 缓存。工具本身使用 LLVM 不改变中端自行实现、不链接 LLVM 库的约定。
-
-Debug 构建、测试与示例：
-
-    cmake --preset clang-debug
-    cmake --build --preset clang-debug --parallel
-    ctest --preset clang-debug
-    ./build/clang-debug/nvc-ir-demo
-    ./build/clang-debug/nvc-mem2reg-demo --before
-    ./build/clang-debug/nvc-mem2reg-demo
-    ./build/clang-debug/nvc-pass-demo --list-passes
-    ./build/clang-debug/nvc-pass-demo --before
-    ./build/clang-debug/nvc-pass-demo
-    ./build/clang-debug/nvc-pass-demo --pass dce --pass sroa --pass mem2reg --pass verify
-
-nvc-pass-demo 使用内建 IR 示例，默认按登记顺序运行全部 36 项以验证组合；--pass 可逐项选择。它不解析外部 IR 或 Nova 源码，其默认顺序也不代表最终优化等级管线。IR 写到标准输出，逐项变换状态写到标准错误。
-
-Release 构建与测试：
-
-    cmake --preset clang-release
-    cmake --build --preset clang-release --parallel
-    ctest --preset clang-release
-
-两个配置使用独立目录，均生成 compile_commands.json。Debug 保留调试符号和栈帧；CTest 单组测试超时为 30 秒。也可通过 cmake --build --preset clang-debug --target check 构建并运行测试。构建的是宿主平台可执行的中端程序，IR 的目标配置仍由调用方显式提供。
-
-LLDB 调试（脚本先配置并构建 Debug 目标）：
-
-    sh tools/debug-middle.sh nvc-mem2reg-demo
-
-进入 LLDB 后设置断点并启动：
-
-    breakpoint set --name main
-    run
-    next
-    frame variable
-    continue
-
-脚本还接受 nvc-ir-demo、nvc-pass-demo、nvc-ir-tests、nvc-pass-tests、nvc-optimization-tests，目标名之后的参数传给程序。可设置 LLDB 为调试器路径。自定义工具位置放在环境或未跟踪的 CMakeUserPresets.json，不提交本机绝对路径。预设和调试命令分别参考 [CMake Presets](https://cmake.org/cmake/help/latest/manual/cmake-presets.7.html) 与 [LLDB Tutorial](https://lldb.llvm.org/use/tutorial.html)。
-
-直接使用可用 C++17 编译器检查：
-
-    sh tools/check-middle.sh
-
-编译器支持 AddressSanitizer/UndefinedBehaviorSanitizer 时：
-
-    NVC_SANITIZE=1 sh tools/check-middle.sh
-
-检查脚本运行 IR、分析/SSA、优化三组测试及三个示例。包括分支、循环、重复边、不可达块、逃逸和 volatile 的正反例；24 个确定性 CFG 的 576 组输入同时验证 mem2reg 与全部 36 项组合结果；另测循环、全局量、函数调用与可观察调用序列。测试解释器只覆盖受支持的整数 IR，不作为 Nova 语义实现。
-
-Pass 阶段验证：Debug/Release 的 4 项中端 CTest 全通过；直接检查与 AddressSanitizer/UndefinedBehaviorSanitizer 检查均通过 19 组 IR、15 组分析/SSA、46 组优化测试和示例。示例变换前后的文本另通过 llvm-as 校验；该工具仅作独立格式验证，不是编译器运行依赖，也不参与自研优化。
-
-公共诊断阶段验证：Debug/Release 各 6 项 CTest 全通过，包含原有 4 项及诊断核心、中端适配测试；诊断目录单独构建通过严格警告及 AddressSanitizer/UndefinedBehaviorSanitizer 测试，中英语言包和 JSON 示例通过实际解析验证。示例故意报告错误，正常演示退出码为 1。可运行 ./build/clang-debug/diagnostics/nvc-diagnostics-demo --lang diagnostics/locales/zh-CN.lang 查看中文输出。
-
-检查脚本不链接 LLVM 库、不调用 LLVM 的分析/优化实现，也不依赖网络或外部测试框架，临时构建产物在退出后清理。目标配置由调用方显式提供，不由运行示例的宿主机器推导。
-
-Typed AST 示例与外部交付检查：
-
-    ./build/clang-debug/nvc-lower-demo --checked --manifest build/demo.json > build/demo.ll
-    cmake --preset clang-debug -DNVC_ENABLE_DELIVERY_TESTS=ON
-    cmake --build --preset clang-debug --parallel
-    ctest --preset clang-debug
-
-外部检查需要 Python、Clang 和 llvm-as；用 NVC_BACKEND_EXECUTABLE 指向 LLVM 18 后端可执行程序时会实际调用该后端，否则明确使用已安装 Clang 生成 x86-64 ELF。宿主行为测试使用单独副本，不改交付目标。详细的 LLVM 18 环境限制和 Runtime 联合验收见 lowering.md。
+后续纳入主分支时继续使用普通合并，保留全部原提交和合并节点。

@@ -1,6 +1,6 @@
 # Nova 前端—中端联调交付说明
 
-本文档说明当前 `nova-frontend` 分支交付给编译器中端使用的实际接口、输出约束、验证方式和已知边界。
+本文档描述前端实际输出、验证方式和已知边界。合仓后的接口状态见 [AST 交接现状](contract-status.md)，尚未接通中端。
 
 本文档只描述当前仓库中已经实现并验证的前端行为。对象布局、虚表、任务状态机、运行时 ABI 和 LLVM IR 生成不属于当前前端。
 
@@ -42,19 +42,19 @@ SourceManager
 - C++17；
 - CMake 3.20 或更高；
 - 构建目录建议使用仓库根目录下的 `build/`；
-- 推荐启用 `NVC_ENABLE_WERROR=ON`。
+- `NVC_ENABLE_WERROR` 可将前端库编译警告视为错误；当前 Clang 会报告原有的未使用字段警告，默认关闭。
 
 配置和构建：
 
 ```bash
-cmake -S . -B build -DNVC_ENABLE_WERROR=ON
-cmake --build build -j2
+cmake -S . -B build/frontend -DNVC_BUILD_MIDDLE=OFF
+cmake --build build/frontend -j2
 ```
 
 运行前端测试：
 
 ```bash
-ctest --test-dir build --output-on-failure
+ctest --test-dir build/frontend --output-on-failure
 ```
 
 当前 CTest 套件包括：
@@ -64,11 +64,12 @@ ctest --test-dir build --output-on-failure
 - `sema`
 - `contract`
 - `frontend_robustness`
+- `frontend_fuzz`
 - `integration`
 
 ## 3. 前端公共 API
 
-入口声明位于 [include/nova/Frontend.h](/home/yys/nvc/include/nova/Frontend.h)。
+入口声明位于 [include/nova/Frontend.h](../../include/nova/Frontend.h)。
 
 ### 3.1 文件输入
 
@@ -123,15 +124,15 @@ result.translationUnit.has_value() == false
 
 前端不会在语义错误时交付部分成功的 `TranslationUnit`。中端不得消费失败结果中的可选 AST。
 
-## 4. 中端入口
+## 4. 前端交付对象
 
-中端应把成功结果中的对象视为：
+前端成功结果中的对象类型为：
 
 ```cpp
 const nova::ast::v1::TranslationUnit& tu = *result.translationUnit;
 ```
 
-Contract 数据结构位于 [include/nova/Contract/NovaAST.h](/home/yys/nvc/include/nova/Contract/NovaAST.h)。
+Contract 数据结构位于 [include/nova/Contract/NovaAST.h](../../include/nova/Contract/NovaAST.h)。
 
 当前 Contract 版本：
 
@@ -448,13 +449,13 @@ Contract 中的借用事实保存：
 
 中端联调至少应使用以下已有样例：
 
-- [tests/nova/async_demo.nova](/home/yys/nvc/tests/nova/async_demo.nova)
-- [tests/nova/inherit.nova](/home/yys/nvc/tests/nova/inherit.nova)
-- [tests/nova/point.nova](/home/yys/nvc/tests/nova/point.nova)
-- [tests/nova/refs.nova](/home/yys/nvc/tests/nova/refs.nova)
-- [tests/nova/sort.nova](/home/yys/nvc/tests/nova/sort.nova)
-- [tests/nova/multi_mod.nova](/home/yys/nvc/tests/nova/multi_mod.nova)
-- [tests/nova/lib_mod.nova](/home/yys/nvc/tests/nova/lib_mod.nova)
+- [tests/nova/async_demo.nova](../../tests/nova/async_demo.nova)
+- [tests/nova/inherit.nova](../../tests/nova/inherit.nova)
+- [tests/nova/point.nova](../../tests/nova/point.nova)
+- [tests/nova/refs.nova](../../tests/nova/refs.nova)
+- [tests/nova/sort.nova](../../tests/nova/sort.nova)
+- [tests/nova/multi_mod.nova](../../tests/nova/multi_mod.nova)
+- [tests/nova/lib_mod.nova](../../tests/nova/lib_mod.nova)
 
 建议额外确认：
 
@@ -496,7 +497,7 @@ Nova 程序，并对有效种子程序执行系统性变异，同时检查失败
 
 ```bash
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug \
-  -DNVC_ENABLE_WERROR=ON -DNVC_ENABLE_SANITIZERS=ON
+  -DNVC_BUILD_MIDDLE=OFF -DNVC_ENABLE_SANITIZERS=ON
 cmake --build build-asan -j2
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
 UBSAN_OPTIONS=halt_on_error=1 \

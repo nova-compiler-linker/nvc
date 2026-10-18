@@ -2,7 +2,7 @@
 
 > 文档语言：[简体中文](README.zh-CN.md) | [English](README.md)
 
-本目录是 `nvc` 项目的第一阶段 **LLVM 代码生成后端**。
+仓库 `backend/` 是 `nvc` 项目的第一阶段 **LLVM 代码生成后端**。
 
 - **输入**：已完成 Nova 语言语义 Lowering 的 **LLVM 18 IR**，支持文本格式 `.ll` 和 Bitcode 格式 `.bc`。
 - **输出**：面向 **x86-64 Linux** 的 ELF64 可重定位目标文件（`.o`），或汇编文件（`.s`）。
@@ -17,9 +17,9 @@
 在 **nvc 仓库根目录** 执行：
 
 ```bash
-cmake -S backend -B backend/build -DCMAKE_BUILD_TYPE=Release
-cmake --build backend/build --parallel 2
-ctest --test-dir backend/build --output-on-failure
+cmake -S backend -B build/backend -DCMAKE_BUILD_TYPE=Release
+cmake --build build/backend --parallel 2
+ctest --test-dir build/backend --output-on-failure
 ```
 
 ## 使用方式
@@ -28,16 +28,16 @@ ctest --test-dir backend/build --output-on-failure
 
 ```bash
 # 将 LLVM IR 生成 ELF .o 目标文件
-backend/build/nova-llvm-backend -i input.ll -o input.o
+build/backend/nova-llvm-backend -i input.ll -o input.o
 
 # 将 LLVM IR 生成为 x86-64 汇编文件
-backend/build/nova-llvm-backend -i input.ll -o input.s --emit asm
+build/backend/nova-llvm-backend -i input.ll -o input.s --emit asm
 
 # 可选：使用 LLVM Bitcode 输入
-backend/build/nova-llvm-backend -i input.bc -o input.o
+build/backend/nova-llvm-backend -i input.bc -o input.o
 
 # 可选：选择 LLVM 机器码生成优化级别（0、1、2 或 3）
-backend/build/nova-llvm-backend -i input.ll -o input.o --opt 2
+build/backend/nova-llvm-backend -i input.ll -o input.o --opt 2
 ```
 
 可用 `readelf -r input.o` 查看重定位记录，或用 `objdump -dr input.o` 查看反汇编及重定位信息。
@@ -51,20 +51,20 @@ backend/build/nova-llvm-backend -i input.ll -o input.o --opt 2
 - **链接器接口**：后端输出标准 ELF `ET_REL` 目标文件（`.o`）。未来 `nvld` 必须支持 LLVM 实际生成的节及重定位类型。
 - **优化职责**：`--opt 0..3` 只配置 LLVM **机器码生成阶段**的优化级别；中端的 LLVM IR 优化 Pass 不由本模块重复执行。
 
-详细规范请见：[后端集成接口约定（中文）](docs/interface.zh-CN.md)；[English](docs/interface.md)。
+详细规范请见：[后端集成接口约定（中文）](interface.zh-CN.md)；[English](interface.md)。
 
-**中端开发者请阅读**：[中后端两种对接方案（文件 + 内存 API）](docs/integration.zh-CN.md)（[English](docs/integration.md)）。现在代码生成逻辑已拆分为可复用静态库 `nova_backend_codegen`（`include/nova/backend/CodeGen.h`、`src/CodeGen.cpp`），`src/main.cpp` 只负责命令行。两种调用方式共用后端核心。
+**中端开发者请阅读**：[中后端两种对接方案（文件 + 内存 API）](integration.zh-CN.md)（[English](integration.md)）。现在代码生成逻辑已拆分为可复用静态库 `nova_backend_codegen`（`include/nova/backend/CodeGen.h`、`src/CodeGen.cpp`），`src/main.cpp` 只负责命令行。两种调用方式共用后端核心。
 
 ## LLVM IR 回归测试
 
 现有 **18 项后端冒烟和错误处理测试**、来自 **LLVM 18.1.8 官方 CodeGen 测试库的 12 份真实 `.ll` 文件**（10 份 x86-64 适配、2 份验证平台拒绝）、**15 类程序 × 2 个 IR 优化级别的 30 次实际链接运行**，并增加 **20 组 LLVM `llc-18` 目标文件格式/导出符号差分测试**和 **内存 API 实际链接执行测试**。
 
-执行 `ctest --test-dir backend/build --output-on-failure -V` 即可运行全部测试，官方样例已包含在仓库中，测试不需要联网。
+执行 `ctest --test-dir build/backend --output-on-failure -V` 即可运行全部测试，官方样例已包含在仓库中，测试不需要联网。
 
-详见：[LLVM IR 测试报告与覆盖范围（中文）](docs/testing.zh-CN.md)。
+详见：[LLVM IR 测试报告与覆盖范围（中文）](testing.zh-CN.md)。
 
 ## 后续集成
 
-后续的统一 `nvc` 驱动可以调用该独立后端程序，也可以把其代码生成逻辑抽取到后端接口中。目前 `main` 分支尚未包含统一编译器驱动；接入时应与前中端负责人协调，避免重复实现命令行参数解析或目标平台配置。
+统一构建入口已可选择加入后端，默认关闭。统一 `nvc` 编译驱动与接口适配仍需后续实现；可选择调用独立后端程序或已有代码生成库，具体方案另行确认。
 
 **当前完成范围**：LLVM IR → ELF `.o` / 汇编 `.s`，以及基于 Clang + LLD 的独立测试。**尚未完成**真实 Nova 源码端到端编译、正式 Runtime 集成或自研 `nvld` 对接。
