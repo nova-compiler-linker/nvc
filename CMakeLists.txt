@@ -11,6 +11,15 @@ elseif(CMAKE_TOOLCHAIN_FILE MATCHES "clang.cmake$")
   message(FATAL_ERROR "The Clang toolchain requires a Clang C++ compiler")
 endif()
 
+option(NVC_BUILD_FRONTEND "Build the Nova frontend" ON)
+option(NVC_BUILD_MIDDLE "Build the independent Nova middle-end" ON)
+option(NVC_BUILD_BACKEND "Build the LLVM 18 backend" OFF)
+include(CTest)
+if(NVC_BUILD_FRONTEND)
+  include(cmake/frontend.cmake)
+endif()
+
+if(NVC_BUILD_MIDDLE)
 add_library(nvc_ir STATIC lib/ir/IR.cpp lib/ir/Verifier.cpp lib/ir/Printer.cpp)
 target_include_directories(nvc_ir PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(nvc_ir PUBLIC cxx_std_17)
@@ -44,7 +53,6 @@ target_link_libraries(nvc-mem2reg-demo PRIVATE nvc_middle)
 add_executable(nvc-pass-demo tools/pass_demo.cpp)
 target_link_libraries(nvc-pass-demo PRIVATE nvc_middle)
 
-include(CTest)
 add_subdirectory(diagnostics)
 add_library(nvc_lowering STATIC lib/lowering/Lowering.cpp lib/lowering/Backend.cpp lib/lowering/Pipeline.cpp)
 target_link_libraries(nvc_lowering PUBLIC nvc_middle nvc::diagnostics)
@@ -57,14 +65,6 @@ target_link_libraries(nvc-lower-demo PRIVATE nvc_lowering)
 
 add_executable(nvc-middle-bench benchmarks/middle_bench.cpp)
 target_link_libraries(nvc-middle-bench PRIVATE nvc_lowering)
-
-set(NVC_BACKEND_SOURCE_DIR "" CACHE PATH "Optional unchanged checkout of the LLVM-18 backend directory")
-if(NVC_BACKEND_SOURCE_DIR)
-  if(NOT EXISTS "${NVC_BACKEND_SOURCE_DIR}/include/nova/backend/CodeGen.h")
-    message(FATAL_ERROR "NVC_BACKEND_SOURCE_DIR must point to the backend directory")
-  endif()
-  add_subdirectory("${NVC_BACKEND_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/backend")
-endif()
 
 option(NVC_ENABLE_DELIVERY_TESTS "Run external LLVM assembly, x86 codegen, and host behavior checks" OFF)
 set(NVC_BACKEND_EXECUTABLE "" CACHE FILEPATH "Optional built LLVM-18 backend for delivery tests")
@@ -110,4 +110,22 @@ if(BUILD_TESTING)
             nvc-diagnostics-tests nvc-diagnostics-middle-tests nvc-lowering-tests nvc-lower-demo
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     USES_TERMINAL)
+endif()
+endif() # NVC_BUILD_MIDDLE
+
+set(NVC_BACKEND_SOURCE_DIR "" CACHE PATH "Optional unchanged checkout of the LLVM-18 backend directory")
+if(NVC_BUILD_BACKEND AND NOT NVC_BACKEND_SOURCE_DIR)
+  set(NVC_BACKEND_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/backend")
+endif()
+if(NVC_BUILD_BACKEND OR NVC_BACKEND_SOURCE_DIR)
+  if(NOT EXISTS "${NVC_BACKEND_SOURCE_DIR}/include/nova/backend/CodeGen.h")
+    message(FATAL_ERROR "NVC_BACKEND_SOURCE_DIR must point to the backend directory")
+  endif()
+  add_subdirectory("${NVC_BACKEND_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/backend")
+endif()
+
+
+if(TARGET check AND NVC_BUILD_FRONTEND AND BUILD_TESTING AND NVC_BUILD_TESTS)
+  add_dependencies(check test_lexer test_parser test_sema test_contract
+    test_frontend_robustness test_frontend_fuzz test_integration)
 endif()

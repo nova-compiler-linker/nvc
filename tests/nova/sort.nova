@@ -1,0 +1,28 @@
+# sort.nova — const &array[int] 只读传参、数组下标左值、a[k], a[i] = ... 交换、
+# range（附录 D 验收清单）
+
+function sort(a: &array[int | 8]) -> void {
+    for i in range(8) {
+        for j in range(i + 1, 8) {
+            if a[j] < a[i] {
+                a[j], a[i] = a[i], a[j];
+            }
+        }
+    }
+}
+
+function total(a: const &array[int | 8]) -> int {
+    let sum = 0;
+    for v in a {
+        sum = sum + v;
+    }
+    return sum;
+}
+
+function main() -> int {
+    let data: array[int | 8] = [5, 3, 8, 1, 9, 2, 7, 4];
+    sort(data);
+    let t = total(data);
+    println("{} {} {} total={}", data[0], data[1], data[2], t);
+    return 0;
+}

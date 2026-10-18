@@ -1,0 +1,18 @@
+# gcd_递归.nova — 递归、early return 路径（附录 D 验收清单）
+
+function gcd(a: int, b: int) -> int {
+    if b == 0 {
+        return a;
+    }
+    return gcd(b, a % b);
+}
+
+function main() -> int {
+    let g = gcd(1071, 462);
+    if g == 21 {
+        println("ok {}", g);
+        return 0;
+    }
+    println("unexpected {}", g);
+    return 1;
+}
