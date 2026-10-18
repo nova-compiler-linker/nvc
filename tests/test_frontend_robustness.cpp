@@ -426,4 +426,109 @@ TEST(one_hundred_distinct_frontend_cases) {
   }
 }
 
+TEST(twenty_five_literal_boundary_cases) {
+  for (int value = 0; value < 25; ++value) {
+    const std::string source =
+        "function main() -> int { let x: int = " + std::to_string(value) +
+        "; let y: float = x + 0.5; return int(y); }";
+    auto result = compile(source);
+    EXPECT(result.success);
+  }
+}
+
+TEST(twenty_five_operator_shape_cases) {
+  const std::vector<std::string> operators = {
+      "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "<>",
+      "and", "or", "xor", "+", "-", "*", "/", "%", "<", ">", "<=", ">=",
+      "==", "<>",
+  };
+  for (std::size_t index = 0; index < operators.size(); ++index) {
+    const std::string op = operators[index];
+    const bool comparison = op == "<" || op == ">" || op == "<=" ||
+                            op == ">=" || op == "==" || op == "<>";
+    const bool logical = index >= 11 && index <= 13;
+    const std::string resultType = comparison || logical ? "bool" : "int";
+    const std::string left = logical ? "true" : "1";
+    const std::string right = logical ? "false" : (comparison ? "1" : "2");
+    const std::string source =
+        "function main() -> int { let x: " + resultType + " = " +
+        left + " " + op + " " + right +
+        "; return 0; }";
+    auto result = compile(source);
+    EXPECT(result.success);
+  }
+}
+
+TEST(twenty_five_control_flow_cases) {
+  for (int count = 1; count <= 25; ++count) {
+    const std::string source =
+        "function main() -> int { let x = 0; for i in range(0, " +
+        std::to_string(count) +
+        ") { while x < 1 { x = x + 1; break; } } return x; }";
+    auto result = compile(source);
+    EXPECT(result.success);
+  }
+}
+
+TEST(twenty_five_array_shape_cases) {
+  for (int dimension = 1; dimension <= 25; ++dimension) {
+    const std::string source =
+        "function main() -> int { let a: array[int | " +
+        std::to_string(dimension) + "] = [";
+    std::string complete = source;
+    for (int index = 0; index < dimension; ++index) {
+      if (index != 0) complete += ",";
+      complete += std::to_string(index);
+    }
+    complete += "]; return a.length(); }";
+    auto result = compile(complete);
+    EXPECT(result.success);
+  }
+}
+
+TEST(twenty_five_string_view_cases) {
+  for (int begin = 0; begin < 25; ++begin) {
+    const int end = begin + 1;
+    const std::string source =
+        "function main() -> int { let s = \"abcdefghijklmnopqrstuvwxyz\"; "
+        "let v = s[" + std::to_string(begin) + ":" + std::to_string(end) +
+        "]; return v.length(); }";
+    auto result = compile(source);
+    EXPECT(result.success);
+  }
+}
+
+TEST(twenty_five_function_call_cases) {
+  for (int argument = 0; argument < 25; ++argument) {
+    const std::string source =
+        "function identity(x: int) -> int { return x; } "
+        "function main() -> int { return identity(" + std::to_string(argument) +
+        "); }";
+    auto result = compile(source);
+    EXPECT(result.success);
+  }
+}
+
+TEST(twenty_five_initialization_effect_cases) {
+  for (int argument = 0; argument < 25; ++argument) {
+    const std::string source =
+        "function main() -> int { let x: int; input(x); "
+        "if x > " + std::to_string(argument) + " { return x; } return 0; }";
+    auto result = compile(source);
+    EXPECT(result.success);
+  }
+}
+
+TEST(twenty_five_invalid_name_cases) {
+  for (int index = 0; index < 25; ++index) {
+    const std::string source =
+        "function main() -> int { return missing_symbol_" +
+        std::to_string(index) + "; }";
+    auto result = compile(source);
+    EXPECT(!result.success);
+    EXPECT(!result.translationUnit.has_value());
+    EXPECT(!result.renderedDiagnostics.empty());
+  }
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
