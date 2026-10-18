@@ -1,0 +1,141 @@
+{
+  "brand": "Nova",
+  "project": "NVC",
+  "license": "Apache-2.0",
+  "source": "reference/nova-original.png",
+  "assets": [
+    {
+      "file": "svg/nova-symbol-color.svg",
+      "width": 512,
+      "height": 512,
+      "background": "transparent",
+      "purpose": "无文字图标 / color"
+    },
+    {
+      "file": "svg/nova-symbol-flat.svg",
+      "width": 512,
+      "height": 512,
+      "background": "transparent",
+      "purpose": "无文字图标 / flat"
+    },
+    {
+      "file": "svg/nova-symbol-black.svg",
+      "width": 512,
+      "height": 512,
+      "background": "transparent",
+      "purpose": "无文字图标 / black"
+    },
+    {
+      "file": "svg/nova-symbol-white.svg",
+      "width": 512,
+      "height": 512,
+      "background": "transparent",
+      "purpose": "无文字图标 / white"
+    },
+    {
+      "file": "svg/nova-wordmark-color.svg",
+      "width": 659,
+      "height": 199,
+      "background": "transparent",
+      "purpose": "独立字标 / color"
+    },
+    {
+      "file": "svg/nova-lockup-stacked-color.svg",
+      "width": 723,
+      "height": 700,
+      "background": "transparent",
+      "purpose": "纵向组合 / color"
+    },
+    {
+      "file": "svg/nova-lockup-horizontal-color.svg",
+      "width": 1040,
+      "height": 360,
+      "background": "transparent",
+      "purpose": "横向组合 / color"
+    },
+    {
+      "file": "svg/nova-wordmark-black.svg",
+      "width": 659,
+      "height": 199,
+      "background": "transparent",
+      "purpose": "独立字标 / black"
+    },
+    {
+      "file": "svg/nova-lockup-stacked-black.svg",
+      "width": 723,
+      "height": 700,
+      "background": "transparent",
+      "purpose": "纵向组合 / black"
+    },
+    {
+      "file": "svg/nova-lockup-horizontal-black.svg",
+      "width": 1040,
+      "height": 360,
+      "background": "transparent",
+      "purpose": "横向组合 / black"
+    },
+    {
+      "file": "svg/nova-wordmark-white.svg",
+      "width": 659,
+      "height": 199,
+      "background": "transparent",
+      "purpose": "独立字标 / white"
+    },
+    {
+      "file": "svg/nova-lockup-stacked-white.svg",
+      "width": 723,
+      "height": 700,
+      "background": "transparent",
+      "purpose": "纵向组合 / white"
+    },
+    {
+      "file": "svg/nova-lockup-horizontal-white.svg",
+      "width": 1040,
+      "height": 360,
+      "background": "transparent",
+      "purpose": "横向组合 / white"
+    },
+    {
+      "file": "svg/nova-readme-light.svg",
+      "width": 1440,
+      "height": 520,
+      "background": "#F5F7FC",
+      "purpose": "README light 封面"
+    },
+    {
+      "file": "svg/nova-social-light.svg",
+      "width": 1200,
+      "height": 630,
+      "background": "#F5F7FC",
+      "purpose": "社交分享 / light"
+    },
+    {
+      "file": "svg/nova-readme-dark.svg",
+      "width": 1440,
+      "height": 520,
+      "background": "#090E2B",
+      "purpose": "README dark 封面"
+    },
+    {
+      "file": "svg/nova-social-dark.svg",
+      "width": 1200,
+      "height": 630,
+      "background": "#090E2B",
+      "purpose": "社交分享 / dark"
+    },
+    {
+      "file": "svg/nova-favicon.svg",
+      "width": 64,
+      "height": 64,
+      "background": "#10154D",
+      "purpose": "小尺寸应用图标"
+    }
+  ],
+  "palette": {
+    "ink": "#10154D",
+    "blue": "#1262FF",
+    "ribbon": "#2580FF",
+    "paper": "#F5F7FC",
+    "night": "#090E2B"
+  }
+}

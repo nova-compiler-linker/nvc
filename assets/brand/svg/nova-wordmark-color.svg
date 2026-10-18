@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="659" height="199" viewBox="0 0 659 199" role="img" aria-labelledby="title desc">
+<title id="title">Nova — wordmark-color</title>
+<desc id="desc">Nova compiler visual identity. Original vector paths; Apache-2.0. See docs/brand/README.md.</desc>
+<defs>
+<linearGradient id="left" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0750FF"/><stop offset="1" stop-color="#0C60F1"/></linearGradient>
+<linearGradient id="right" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#004AF0"/><stop offset="1" stop-color="#003BD2"/></linearGradient>
+<linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#2580FF"/><stop offset=".5" stop-color="#227BFA"/><stop offset="1" stop-color="#1979FF"/></linearGradient>
+</defs>
+<g transform="translate(32 36) scale(1)"><g fill="#10154D" fill-rule="evenodd"><path d="M0 0H30V17C41 4 55-4 73-4C109-4 130 21 130 60V128H100V63C100 39 87 25 66 25C44 25 30 41 30 65V128H0Z"/><path d="M226-4C265-4 295 25 295 63C295 102 265 131 226 131C187 131 157 102 157 63C157 25 187-4 226-4ZM226 25C204 25 187 41 187 63C187 85 204 102 226 102C248 102 265 85 265 63C265 41 248 25 226 25Z"/><path d="M305 0H339L375 88L411 0H445L390 128H360Z"/><path d="M595 0V128H565V111C553 124 539 131 520 131C484 131 455 102 455 63C455 25 484-4 520-4C539-4 553 3 565 16V0ZM525 25C502 25 485 42 485 63C485 85 502 102 525 102C548 102 565 85 565 63C565 42 548 25 525 25Z"/></g></g>
+</svg>
