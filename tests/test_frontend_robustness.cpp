@@ -562,4 +562,12 @@ TEST(source_manager_preserves_registered_paths) {
   EXPECT_EQ(sources.content(second), std::string("y"));
 }
 
+TEST(source_manager_handles_lone_carriage_returns) {
+  SourceManager sources;
+  const FileIndex file = sources.addFile("legacy.nova", "a\rb\r");
+  EXPECT_EQ(sources.lineCol(file, 0).line, std::uint32_t(1));
+  EXPECT_EQ(sources.lineCol(file, 2).line, std::uint32_t(2));
+  EXPECT_EQ(sources.lineCol(file, 4).line, std::uint32_t(3));
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
