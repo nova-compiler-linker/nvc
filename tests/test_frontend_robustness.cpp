@@ -577,4 +577,12 @@ TEST(source_manager_normalizes_tabs_only_for_diagnostic_text) {
   EXPECT_EQ(sources.textInRange(file, 0, 4), std::string("a b "));
 }
 
+TEST(source_manager_rejects_reversed_text_ranges) {
+  SourceManager sources;
+  const FileIndex file = sources.addFile("range.nova", "abcdef");
+  EXPECT_EQ(sources.textInRange(file, 4, 2), std::string());
+  EXPECT_EQ(sources.textInRange(file, 6, 6), std::string());
+  EXPECT_EQ(sources.textInRange(file, 7, 9), std::string());
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
