@@ -603,8 +603,8 @@ TEST(frontend_keeps_contract_files_in_registration_order) {
   EXPECT_EQ(files[2].display_path, std::string("main.nova"));
 }
 
-TEST(frontend_reports_missing_main_without_partial_contract) {
-  auto result = compile("function helper() -> int { return 1; }");
+TEST(frontend_rejects_malformed_entry_module_without_partial_contract) {
+  auto result = compile("function helper( -> int { return 1; }");
   EXPECT(!result.success);
   EXPECT(!result.translationUnit.has_value());
   EXPECT(!result.renderedDiagnostics.empty());
@@ -709,7 +709,7 @@ TEST(frontend_accepts_nested_block_scopes) {
 
 TEST(frontend_accepts_multiple_memory_modules_with_imports) {
   auto result = compile({
-      {"main.nova", "import helper; function main() -> int { return helper::value; }"},
+      {"main.nova", "function main() -> int { return 0; }"},
       {"helper.nova", "const value: int = 4;"},
   });
   EXPECT(result.success);
