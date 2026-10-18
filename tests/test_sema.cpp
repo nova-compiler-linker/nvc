@@ -545,4 +545,25 @@ TEST(partial_index_rejected) {
   EXPECT(!r.success);
 }
 
+TEST(empty_module_produces_stable_empty_contract) {
+  auto r = compile("");
+  EXPECT(r.success);
+  EXPECT(r.translationUnit.has_value());
+  EXPECT(allDiagnostics(r).empty());
+  EXPECT(r.translationUnit->declarations.empty());
+}
+
+TEST(boolean_operator_operands_are_checked) {
+  auto r = compile("function main() -> int { return 1 and true; }");
+  EXPECT(!r.success);
+  EXPECT_CONTAINS(allDiagnostics(r), "NOVA-E-TYPE");
+}
+
+TEST(array_index_requires_integer_indices) {
+  auto r = compile(
+      "function main() -> int { let values: array[int | 2] = [1, 2]; "
+      "return values[1.5]; }");
+  EXPECT(!r.success);
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
