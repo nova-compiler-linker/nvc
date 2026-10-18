@@ -629,4 +629,14 @@ TEST(frontend_isolates_sequential_memory_compilations) {
   EXPECT(validAgain.translationUnit.has_value());
 }
 
+TEST(contract_exposes_expected_version_and_baseline) {
+  auto result = compile("function main() -> int { return 0; }");
+  EXPECT(result.success);
+  if (!result.success) return;
+  const auto& tu = *result.translationUnit;
+  EXPECT_EQ(tu.contract_version.major, std::uint16_t(1));
+  EXPECT_EQ(tu.contract_version.minor, std::uint16_t(0));
+  EXPECT_EQ(tu.semantic_baseline, std::string("nova-spec-merged-2.0-2026-10-15"));
+}
+
 int main() { return testfw::runAll(TEST_SUITE_NAME); }
