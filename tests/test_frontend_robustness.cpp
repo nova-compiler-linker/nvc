@@ -5,6 +5,7 @@
 #include <unordered_set>
 
 #include "nova/Frontend.h"
+#include "nova/Support/SourceManager.h"
 
 using namespace nova;
 namespace cu = nova::ast::v1;
@@ -41,6 +42,16 @@ TEST(missing_input_file_is_diagnostic) {
   EXPECT(!result.success);
   EXPECT(!result.translationUnit.has_value());
   EXPECT_CONTAINS(diagnostics(result), "cannot read input file");
+}
+
+TEST(source_manager_clamps_diagnostic_ranges) {
+  SourceManager sources;
+  const FileIndex file = sources.addFile("unicode.nova", "a\r\n中\n");
+  EXPECT_EQ(sources.lineCol(file, 100).line, std::uint32_t(3));
+  EXPECT_EQ(sources.lineCol(file, 100).column, std::uint32_t(1));
+  EXPECT_EQ(sources.lineCol(99, 0).line, std::uint32_t(1));
+  EXPECT_EQ(sources.textInRange(99, 0, 4), std::string());
+  EXPECT_EQ(sources.textInRange(file, 0, 100), std::string("a  中 "));
 }
 
 TEST(parser_error_does_not_emit_partial_contract) {

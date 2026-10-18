@@ -1,5 +1,7 @@
 #include "nova/Support/SourceManager.h"
 
+#include <algorithm>
+
 namespace nova {
 
 FileIndex SourceManager::addFile(std::string displayPath, std::string utf8Content) {
@@ -12,6 +14,7 @@ FileIndex SourceManager::addFile(std::string displayPath, std::string utf8Conten
 
 void SourceManager::FileData::buildLineIndex() const {
   if (lineIndexBuilt) return;
+  lineStarts.reserve(1 + content.size() / 32);
   lineStarts.push_back(0);
   const std::string& s = content;
   for (std::uint32_t i = 0; i < s.size(); ++i) {
@@ -28,8 +31,10 @@ void SourceManager::FileData::buildLineIndex() const {
 }
 
 LineCol SourceManager::lineCol(FileIndex f, std::uint32_t offset) const {
+  if (f >= files_.size()) return {1, 1};
   const FileData& fd = *files_[f];
   fd.buildLineIndex();
+  offset = std::min<std::uint32_t>(offset, static_cast<std::uint32_t>(fd.content.size()));
   LineCol out;
   // Binary search for the greatest lineStart <= offset.
   std::size_t lo = 0, hi = fd.lineStarts.size();
@@ -57,6 +62,7 @@ LineCol SourceManager::lineCol(FileIndex f, std::uint32_t offset) const {
 }
 
 std::string SourceManager::textInRange(FileIndex f, std::uint32_t begin, std::uint32_t end) const {
+  if (f >= files_.size()) return {};
   const std::string& s = files_[f]->content;
   if (begin >= s.size()) return {};
   if (end > s.size()) end = static_cast<std::uint32_t>(s.size());
