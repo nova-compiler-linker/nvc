@@ -531,6 +531,7 @@ bool ContractEmitter::emit(cu::TranslationUnit& out) {
   out.checks = cu::SemanticChecks{true, true, true, true, true, true};
 
   // Files mirror the SourceManager registration order (FileId = index + 1).
+  out.files.reserve(sm_.fileCount());
   for (std::uint32_t i = 0; i < sm_.fileCount(); ++i) {
     cu::SourceFile f;
     f.display_path = sm_.displayPath(i);
@@ -584,6 +585,9 @@ bool ContractEmitter::emit(cu::TranslationUnit& out) {
   // Modules.
   std::unordered_map<ModuleInfo*, std::uint32_t> moduleIds;
   std::vector<std::pair<ModuleInfo*, std::vector<ModuleInfo*>>> importPatch;
+  out.modules.reserve(sema_.allModules().size());
+  out.primary_modules.reserve(sema_.primaryModules().size());
+  importPatch.reserve(sema_.allModules().size());
   for (ModuleInfo* m : sema_.allModules()) {
     std::uint32_t id = static_cast<std::uint32_t>(out.modules.size()) + 1;
     moduleIds[m] = id;
