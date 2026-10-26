@@ -46,6 +46,7 @@ FrameHeader 前16B为 i32 state、i32 reserved、ptr task，结果槽从16开始
 3. task_poll(task,waiting_frame) 返回 true 表示结果完成；false 时登记等待关系。唤醒等待者时，所等待条件必须已经成立，因为恢复续点不会重新执行该次 poll。
 4. task_result 仅对完成任务有效；完成结果可重复读取，重复 await 不重复执行任务。task_complete 发布结果并唤醒等待者。
 5. 调度为单线程合作式；Runtime 不在普通同步调用中抢占执行其他 Nova 用户任务。start/唤醒可入队，恢复只能发生在明确切换点。
+6. 可选精确结果元数据：中端在 `task_create` 后可调用 `task_set_result_kind(task, kind)`，kind=0 值/none、1 类句柄、2 string、3 array。Runtime 据此只扫描结果槽中真实的指针字；未调用时退回“按 result_size 的形状/范围扫描”，可能多保留但不会漏根。
 
 scope_enter(ownerTask) 为本次动态词法块建任务归属。scope_register 只登记尚未启动的任务；Runtime 保活登记项。退出时中端先从内到外 scope_prepare_close，再 scope_close。prepare_close 启动尚未执行的普通子任务、放弃未耗尽生成器，不取消普通任务；重复调用安全。scope_close 成立才返回 true；否则登记等待帧，必须在该块所有任务完成后才唤醒。正常块尾、return、break、continue 均生成相应等待，return 表达式先求值保存，之后等待，不能让等待重算返回表达式。
 
@@ -65,4 +66,4 @@ input(kind,destination) 成功正常返回前完整初始化对应值，不得�
 
 trap 采用第五章保留符号桥接 `__nova_trap(i32,ptr file,i32 line,String message)`；message 包含规范 NOVA-R 码、完整起止行列及函数，不能只保留数值2001/2002/2005。Runtime 输出 trap 前刷新已发生输出、立即终止；本 profile 约定134，不运行块等待/析构。`__nova_exit(i32)` 立即按低8位退出，不允许返回或异常展开。自定义 trap/exit 符号由配置给出，签名不变。
 
-这些协议由生产 Runtime 实现。当前测试替身只证明中端生成的调用顺序、布局和状态转移，未实现 GC、完整格式化/输入解析或生产调度策略。
+这些协议由生产 Runtime 实现。本仓库 [`runtime/`](../../runtime/README.md) 提供首版 production-side 实现：非移动 mark-sweep GC、`{}` 格式化、`input` 解析、借用 cell 和协作式任务/流调度。`tests/lowering/RuntimeFixture.cpp` 仍是测试替身，只证明中端生成的调用顺序、布局和状态转移，不实现 GC、完整格式化/输入解析或生产调度策略。
