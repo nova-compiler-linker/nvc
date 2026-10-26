@@ -22,6 +22,7 @@ void usage(llvm::raw_ostream &out) {
       << "  --cpu NAME         CPU for LLVM target machine (default: generic)\n"
       << "  --features LIST    LLVM target feature string (default: empty)\n"
       << "  --opt 0|1|2|3      LLVM codegen optimization level (default: 0)\n"
+      << "  --reloc-model static|pic  Relocation model (default: static)\n"
       << "  -h, --help         Show this help\n";
 }
 
@@ -69,6 +70,15 @@ bool parseArgs(int argc, char **argv, Arguments &args, bool &help) {
       else if (value == "3") args.codegen.opt_level = llvm::CodeGenOptLevel::Aggressive;
       else {
         llvm::errs() << "error: --opt must be 0, 1, 2, or 3\n";
+        return false;
+      }
+    } else if (arg == "--reloc-model") {
+      std::string value;
+      if (!readValue(i, argc, argv, value)) return false;
+      if (value == "static") args.codegen.reloc_model = nova::backend::RelocModel::Static;
+      else if (value == "pic") args.codegen.reloc_model = nova::backend::RelocModel::PIC;
+      else {
+        llvm::errs() << "error: --reloc-model must be static or pic\n";
         return false;
       }
     } else {

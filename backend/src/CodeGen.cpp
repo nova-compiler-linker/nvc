@@ -77,7 +77,8 @@ createMachine(const CodeGenOptions &options) {
   llvm::TargetOptions target_options;
   std::unique_ptr<llvm::TargetMachine> machine(target->createTargetMachine(
       options.triple, options.cpu, options.features, target_options,
-      llvm::Reloc::Static, llvm::CodeModel::Small, options.opt_level));
+      options.reloc_model == RelocModel::PIC ? llvm::Reloc::PIC_ : llvm::Reloc::Static,
+      llvm::CodeModel::Small, options.opt_level));
   if (!machine)
     return fail("target machine creation failed");
   return std::move(machine);

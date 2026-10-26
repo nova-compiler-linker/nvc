@@ -9,7 +9,7 @@
 - **输入**：LLVM **18** IR 文本或 Bitcode；Nova 语言语义必须在进入代码生成后端之前完成 Lowering。
 - **目标平台**：Linux x86-64（GNU 环境，ELF64）。
 - **输出**：每个编译单元生成一个 ELF 可重定位目标文件（`.o`）；支持可选的汇编输出（`.s`）。
-- **目标机器配置**：通用 CPU（`generic`）、静态重定位模型（static relocation model）、small code model。
+- **目标机器配置**：通用 CPU（`generic`）、默认静态重定位模型（static relocation model）、small code model；可选 PIC。
 - **开发阶段的链接方式**：使用 Clang 18 + LLD，可通过 `-fuse-ld=lld -no-pie` 指定测试链接方式。
 - **后端职责边界**：不执行 Nova 专用 Lowering，也不负责中端的 LLVM IR 优化 Pass。
 
@@ -39,7 +39,7 @@
 4. GC 安全点、根对象的发现机制，以及挂起任务帧的 GC 根管理。
 5. 交给 `nvld` 的 Nova 专用元数据，例如候选的 `.nvmeta`；格式尚未确定。
 6. 用 `readelf -r` 检查 LLVM 实际输出后，约定 `nvld` 必须支持的重定位类型。
-7. PIC / PIE 及共享库支持：在 v0.1 中暂不纳入实现范围。
+7. PIC / PIE：`--reloc-model pic` 已支持 PIC 对象与默认 PIE 链接；共享库支持仍不纳入 v0.1 范围。
 
 ## 四、第一阶段验收标准
 

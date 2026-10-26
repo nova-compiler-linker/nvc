@@ -39,13 +39,15 @@ class BackendTests(unittest.TestCase):
             self.assertFalse(out.exists(), "invalid input must not produce output")
         return result
 
-    def link_run(self, objects, status):
+    def link_run(self, objects, status, no_pie=True):
         cc = tool("clang-18") or tool("clang")
         if not cc:
             self.skipTest("clang is required for the temporary LLD integration test")
         exe = self.path("program")
-        cmd = [cc, "-fuse-ld=lld", "-no-pie", *[str(x) for x in objects],
-               "-o", str(exe)]
+        cmd = [cc, "-fuse-ld=lld"]
+        if no_pie:
+            cmd.append("-no-pie")
+        cmd += [*[str(x) for x in objects], "-o", str(exe)]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         proc = subprocess.run([str(exe)], capture_output=True, text=True)
@@ -62,6 +64,26 @@ entry:
         self.run_backend(src, obj)
         self.assertEqual(obj.read_bytes()[:4], b"\x7fELF")
         self.link_run([obj], 42)
+
+    def test_pic_relocation_links_with_default_pie(self):
+        src = self.ir("pic.ll", """
+target triple = "x86_64-unknown-linux-gnu"
+@message = private unnamed_addr constant [6 x i8] c"hello\00"
+define i32 @main() {
+entry:
+  ret i32 42
+}
+""")
+        obj = self.path("pic.o")
+        self.run_backend(src, obj, "--reloc-model", "pic")
+        self.assertEqual(obj.read_bytes()[:4], b"\x7fELF")
+        # No -no-pie: the PIC object must be usable by the host's default PIE link.
+        self.link_run([obj], 42, no_pie=False)
+
+    def test_invalid_reloc_model_is_rejected(self):
+        src = self.ir("valid.ll", "define i32 @main() { ret i32 42 }\n")
+        result = self.run_backend(src, self.path("bad.o"), "--reloc-model", "bogus", success=False)
+        self.assertIn("--reloc-model", result.stderr)
 
     def test_cross_module_symbol_resolution(self):
         math = self.ir("math.ll", """
