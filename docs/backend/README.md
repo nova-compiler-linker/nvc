@@ -39,7 +39,7 @@ The suite also includes 18 CLI smoke/error-handling checks, 20 `llc-18` differen
 
 ## Integration contract
 
-- **Target**: `x86_64-unknown-linux-gnu`, static relocation model, small code model.
+- **Target**: `x86_64-unknown-linux-gnu`, static relocation model by default, small code model; `--reloc-model pic` selects PIC for default-PIE links.
   Currently tested on native Linux x86-64 (not a cross-compiler).
 - **Ownership**: front/middle-end are responsible for **all Nova semantics** before
   LLVM IR enters this component: overflow traps, bounds checks, object/vtable

@@ -1,0 +1,60 @@
+name: Release
+on:
+  push:
+    tags: ['v[0-9]*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    name: Verify release is from main
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check version and ancestry
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          git merge-base --is-ancestor HEAD origin/main
+  build:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nvc-package-*
+          path: packages
+          merge-multiple: true
+      - name: Verify all packages and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_COMMIT: ${{ github.sha }}
+        run: |
+          cd packages
+          test "$(find . -maxdepth 1 -name '*.sha256' | wc -l)" -eq 3
+          sha256sum --check *.sha256
+          cat > release-notes.md <<'EOF'
+          Native NVC compiler binaries for Ubuntu 24.04 x86-64, macOS Apple Silicon, and Windows x86-64.
+
+          These packages compile Nova source to validated LLVM 18 IR and a delivery manifest. The LLVM 18 backend is built separately; the current code-generation target is x86_64-unknown-linux-gnu. macOS/Windows native target code generation and the production Nova runtime are not included.
+
+          Each extracted package was smoke-tested on its own platform. Debug/Release Linux native backend execution, sanitizer checks, and the Nova-to-assembly benchmark passed before publication. Checksums and exact source revision are included.
+          EOF
+          prerelease=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$RELEASE_TAG" ./*.tar.gz ./*.zip ./*.sha256 --repo "$GH_REPO" --verify-tag --target "$RELEASE_COMMIT" --title "NVC $RELEASE_TAG" --notes-file release-notes.md --generate-notes "${prerelease[@]}"

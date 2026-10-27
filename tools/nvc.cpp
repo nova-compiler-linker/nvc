@@ -3,6 +3,11 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <cstdio>
+#endif
 
 namespace {
 void write(const std::string& path, const std::string& text) {
@@ -14,6 +19,10 @@ void write(const std::string& path, const std::string& text) {
 }
 }
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  // Preserve the exact IR bytes used by the delivery manifest fingerprint.
+  if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 2;
+#endif
   try {
     nova::FrontendOptions frontend;
     nvc::lowering::LoweringOptions lowering;
