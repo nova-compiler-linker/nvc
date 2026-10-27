@@ -26,7 +26,7 @@ NVC 是 Nova 语言的编译器项目。前端、中端与 LLVM 18 后端已合�
 
 前端完成语义分析后，中端负责类型映射、语义 lowering、检查、优化与交付验证，后端负责约定子集的目标代码生成。自研中端采用 C++17 与标准库，不引入或链接 LLVM 库；LLVM 依赖仅用于可选后端。
 
-**当前阶段：积极开发，正在进行集成验收与真实源码 Benchmark。** LLVM 18 实际汇编交付已验收；生产 Runtime、标准库符合性和 Linux 目标机执行仍待完成，当前不是稳定发布版。
+**当前阶段：积极开发，正在进行集成验收与真实源码 Benchmark。** LLVM 18 实际汇编交付已验收；`runtime/` 提供首版 production-side Runtime（GC、格式化 I/O、调度器），但完整标准库、`nvld`/`nvp` 和正式发布仍未完成，当前不是稳定发布版。
 
 | 模块 | 当前入口与范围 | 详细说明 |
 | --- | --- | --- |
@@ -34,6 +34,7 @@ NVC 是 Nova 语言的编译器项目。前端、中端与 LLVM 18 后端已合�
 | 中端 | 自研 IR、语义 lowering、36 项 Pass 的当前子集实现、交付验证 | [构建与能力](docs/middle-end/README.md) · [Pass 范围](docs/middle-end/passes.md) |
 | 后端 | LLVM 18 IR → x86-64 Linux ELF 目标文件或汇编 | [后端构建](docs/backend/README.zh-CN.md) |
 | 公共诊断 | UTF-8 源位置、诊断编号、中英语言包与输出器 | [诊断 API](docs/diagnostics/README.md) |
+| Runtime | 首版 `nova_runtime`：非移动 mark-sweep GC、`{}` 格式化、`input` 解析、借用、协作式任务/流 | [runtime/README.md](runtime/README.md) |
 | Benchmark | Typed AST 与真实源码内核，先核对参考结果再计时 | [运行与测量边界](docs/benchmarks/README.md) |
 
 ## 快速开始
@@ -76,7 +77,7 @@ Debug 用于源码调试，Release 用于性能测量。构建宿主与生成 IR
 
 输出 `build/program.ll` 与按指纹配对的 `build/program.ll.json`。目标必须显式提供；省略 `--entrypoint` 则输出库，不指定 Pass 则保留未优化 IR。
 
-当前驱动输出 IR 与交付清单，不实现生产 Runtime 或最终链接。后端文件交接使用 [backend_bridge.py](tools/backend_bridge.py)，入口和边界见 [统一编译入口与 AST 交接](docs/frontend/contract-status.md)。
+当前驱动输出 IR 与交付清单，不自动链接；生产 Runtime 位于 `runtime/`，由调用方显式链接。后端文件交接使用 [backend_bridge.py](tools/backend_bridge.py)，入口和边界见 [统一编译入口与 AST 交接](docs/frontend/contract-status.md)。
 
 ### 可选：构建 LLVM 18 后端
 
@@ -109,7 +110,7 @@ macOS 可先安装 `llvm@18`，将上述路径替换为 `$(brew --prefix llvm@18
 
 默认预热 2 次、采样 7 次；完整 CLI 编译计时包含启动、读写和清单校验。优化前后保存 `.nova`、IR、清单和 `.s`，校验汇编组装后的 ELF、导出符号与指令流；独立宿主副本核对输入 0..96 的参考结果。
 
-生产 Runtime 与 Linux ELF 的目标机执行另行验收。原有分阶段/宿主兼容测量保留在 `benchmarks/components.py`，与正式端到端结果分别报告。
+完整标准库、`nvld`/`nvp` 与正式发布另行验收；当前 Runtime 的首版能力与限制见 [runtime/README.md](runtime/README.md)。原有分阶段/宿主兼容测量保留在 `benchmarks/components.py`，与正式端到端结果分别报告。
 
 [完整复现方式](docs/benchmarks/end-to-end.md) · [LLVM 18 端到端实测](docs/benchmarks/end-to-end-results.md) · [组件基准](docs/benchmarks/README.md)
 

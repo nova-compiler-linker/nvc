@@ -56,6 +56,10 @@ nova::runtime::v1::Task* NOVA_RUNTIME_NAME(task_create)(nova::runtime::v1::Resum
     std::int64_t frame_size,std::int64_t result_offset,std::int32_t result_size,
     std::int32_t generator,const void* gc_offsets,std::int32_t gc_count);
 void* NOVA_RUNTIME_NAME(task_frame)(nova::runtime::v1::Task* task);
+// Optional precise result metadata. kind: 0=value/none, 1=class handle,
+// 2=string, 3=array. Without a call the runtime uses shape/range-aware
+// scanning of the result slot for compatibility with older lowering.
+void NOVA_RUNTIME_NAME(task_set_result_kind)(nova::runtime::v1::Task* task,std::int32_t kind);
 void NOVA_RUNTIME_NAME(task_start)(nova::runtime::v1::Task* task);
 bool NOVA_RUNTIME_NAME(task_poll)(nova::runtime::v1::Task* task,void* waiting_frame);
 void* NOVA_RUNTIME_NAME(task_result)(nova::runtime::v1::Task* task);

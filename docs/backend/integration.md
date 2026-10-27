@@ -31,10 +31,10 @@ if (llvm::Error error =
 
 ## Required shared contract
 
-- Triple `x86_64-unknown-linux-gnu`, static relocation model, small code model.
+- Triple `x86_64-unknown-linux-gnu`, static relocation model by default, small code model; `--reloc-model pic` selects PIC.
 - Matching DataLayout and layouts of source-language objects (the current check compares layout strings exactly).
 - ABI-compatible function signatures, names, visibility and Runtime symbols.
 - All Nova-specific lowering completed upstream, including traps, GC safety and async.
-- Standard x86-64 ELF relocatable objects, linked via LLD with `-no-pie` initially.
+- Standard x86-64 ELF relocatable objects; static output links via LLD with `-no-pie`, PIC output can link into default PIE.
 
 File handoff is preferable for simple debugging and subprocess fault isolation; the library interface avoids intermediate I/O but creates C++/LLVM dependency and lifecycle coupling. See the [full Chinese guide](integration.zh-CN.md) and [ABI draft](interface.md). Neither approach automatically proves Nova language correctness.

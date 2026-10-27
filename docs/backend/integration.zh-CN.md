@@ -6,7 +6,7 @@
 
 无论采用哪种方案，中端必须生成**合法、已经完整 Lowering Nova 语义的 LLVM 18 IR**。后端不会补充有符号整数溢出 trap、越界检查、类/虚函数语义、GC 根、async 状态机或 Runtime 函数调用。
 
-- 目标三元组：`x86_64-unknown-linux-gnu`，CPU 默认 `generic`，Static relocation、Small code model。输出 ELF64 `ET_REL` 目标文件 `.o`，或汇编 `.s`。
+- 目标三元组：`x86_64-unknown-linux-gnu`，CPU 默认 `generic`，默认 Static relocation、Small code model；可用 `--reloc-model pic` 选择 PIC。输出 ELF64 `ET_REL` 目标文件 `.o`，或汇编 `.s`。
 - `target datalayout` 可以省略，此时由 LLVM 18 目标机器补全；如果提供，当前实现要求其**完整字符串与目标机器严格相同**。即使不填写，双方也必须基于一致的对象大小、字段偏移及对齐规则。
 - 模块需能通过 LLVM `verifyModule`，但这**不保证** Nova 语义、对象布局、函数 ABI 或符号命名正确。
 - 函数调用约定、Runtime 函数签名、符号修饰、类/数组/字符串布局及 GC/异步协议需由中端、Runtime、链接器各方统一确认，详见[ABI 草案](interface.zh-CN.md)。
@@ -89,4 +89,4 @@ target_link_libraries(nvc PRIVATE nova_backend_codegen)
 
 **无论哪种方案，后端库使用同一套代码生成逻辑**，不需要重写指令选择/寄存器分配。建议先用文件交接跑通 `main.ll → main.o → 可执行文件`，检查运行结果和多模块调用，再决定是否迁移内存接口。
 
-目前使用静态重定位和 `-no-pie`，不承诺 PIC、PIE、共享库或其他目标平台；中端生成的合法 LLVM IR 也可能因为缺失 Nova 安全语义而得到错误结果。详见[测试报告](testing.zh-CN.md)。
+默认使用静态重定位和 `-no-pie`；`--reloc-model pic` 已支持 PIC 对象和默认 PIE 链接，但仍不承诺共享库或其他目标平台；中端生成的合法 LLVM IR 也可能因为缺失 Nova 安全语义而得到错误结果。详见[测试报告](testing.zh-CN.md)。

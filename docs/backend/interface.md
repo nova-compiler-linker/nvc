@@ -9,7 +9,7 @@ Documentation: [English](interface.md) | [简体中文](interface.zh-CN.md)
 - Input: LLVM 18 bitcode/text with fully lowered Nova semantics.
 - Target: Linux x86-64 (GNU environment, ELF64).
 - Output: one relocatable ELF object per compilation unit; optional assembly.
-- Machine: generic CPU, static relocation, small code model.
+- Machine: generic CPU, static relocation by default (optional PIC), small code model.
 - External linker for development: clang-18 with LLD (`-fuse-ld=lld -no-pie`).
 - The codegen backend does not perform language-specific lowering or IR optimizer passes.
 
@@ -32,7 +32,7 @@ Documentation: [English](interface.md) | [简体中文](interface.zh-CN.md)
 4. GC safety points, root discovery, suspended-task frame roots.
 5. Metadata handoff for `nvld` (e.g. `.nvmeta`; format not yet fixed).
 6. Reproducible supported relocation types as seen in `readelf -r`.
-7. PIC/PIE and shared library support: intentionally deferred for v0.1.
+7. PIC/PIE: `--reloc-model pic` supports PIC objects and default-PIE links; shared library support remains deferred for v0.1.
 
 ## Definition of done
 

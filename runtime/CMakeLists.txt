@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.21)
+project(nova_runtime LANGUAGES CXX)
+
+option(NOVA_RUNTIME_SANITIZE "Build runtime with ASan/UBSan" OFF)
+
+add_library(nova_runtime STATIC src/Runtime.cpp)
+target_compile_features(nova_runtime PUBLIC cxx_std_17)
+target_include_directories(nova_runtime PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/../include")
+set_target_properties(nova_runtime PROPERTIES CXX_EXTENSIONS OFF)
+if(MSVC)
+  target_compile_options(nova_runtime PRIVATE /W4)
+else()
+  target_compile_options(nova_runtime PRIVATE -Wall -Wextra -Wpedantic)
+  if(NOVA_RUNTIME_SANITIZE)
+    target_compile_options(nova_runtime PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(nova_runtime PUBLIC -fsanitize=address,undefined)
+  endif()
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(nova-runtime-tests tests/runtime_test.cpp)
+  target_link_libraries(nova-runtime-tests PRIVATE nova_runtime)
+  add_test(NAME runtime.core COMMAND nova-runtime-tests)
+  set_tests_properties(runtime.core PROPERTIES LABELS "runtime")
+endif()

@@ -18,7 +18,11 @@ endif()
 option(NVC_BUILD_FRONTEND "Build the Nova frontend" ON)
 option(NVC_BUILD_MIDDLE "Build the independent Nova middle-end" ON)
 option(NVC_BUILD_BACKEND "Build the LLVM 18 backend" OFF)
+option(NVC_BUILD_RUNTIME "Build the Nova runtime library" ON)
 include(CTest)
+if(NVC_BUILD_RUNTIME)
+  add_subdirectory(runtime)
+endif()
 if(NVC_BUILD_FRONTEND)
   include(cmake/frontend.cmake)
 endif()
@@ -128,6 +132,10 @@ if(NVC_BUILD_BACKEND OR NVC_BACKEND_SOURCE_DIR)
   add_subdirectory("${NVC_BACKEND_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/backend")
 endif()
 
+
+if(TARGET check AND TARGET nvc-runtime-tests)
+  add_dependencies(check nvc-runtime-tests)
+endif()
 
 if(TARGET check AND NVC_BUILD_FRONTEND AND BUILD_TESTING AND NVC_BUILD_TESTS)
   add_dependencies(check test_lexer test_parser test_sema test_contract

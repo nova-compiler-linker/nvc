@@ -15,12 +15,14 @@ class raw_pwrite_stream;
 namespace nova::backend {
 
 enum class OutputKind { Object, Assembly };
+enum class RelocModel { Static, PIC };
 
 struct CodeGenOptions {
   std::string triple = "x86_64-unknown-linux-gnu";
   std::string cpu = "generic";
   std::string features;
   llvm::CodeGenOptLevel opt_level = llvm::CodeGenOptLevel::None;
+  RelocModel reloc_model = RelocModel::Static;
   OutputKind output_kind = OutputKind::Object;
 };
 

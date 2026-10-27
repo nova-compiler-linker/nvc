@@ -45,7 +45,7 @@ build/backend/nova-llvm-backend -i input.ll -o input.o --opt 2
 
 ## 中端与后端交接约定
 
-- **目标平台**：`x86_64-unknown-linux-gnu`；当前使用静态重定位模型（static relocation model）及 small code model。第一阶段只验证本机 x86-64 Linux 代码生成，不作为跨平台编译器。
+- **目标平台**：`x86_64-unknown-linux-gnu`；默认使用静态重定位模型（static relocation model）及 small code model；可选 `--reloc-model pic` 生成 PIC 对象，链接默认 PIE 可执行文件时可不再需要 `-no-pie`。第一阶段只验证本机 x86-64 Linux 代码生成，不作为跨平台编译器。
 - **语义职责**：前端/中端必须在交付 LLVM IR 前正确表达全部 Nova 语义，例如整数溢出 trap、数组越界检查、对象和虚函数表访问、异步功能 Lowering，以及运行时函数调用。
 - **IR 检查**：后端拒绝无法解析的 IR、无效模块、与配置不符的目标三元组及明确不匹配的 DataLayout。若输入省略目标三元组或 DataLayout，后端会使用 LLVM `TargetMachine` 的配置补全。
 - **ABI 职责**：函数签名、类和对象布局、GC 根约定、符号修饰规则需由前中端与 Runtime 负责人共同确定。后端保留 IR 中已生成的符号定义及外部声明，而不另行发明 Nova ABI。
