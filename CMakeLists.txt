@@ -20,6 +20,16 @@ option(NVC_BUILD_MIDDLE "Build the independent Nova middle-end" ON)
 option(NVC_BUILD_BACKEND "Build the LLVM 18 backend" OFF)
 option(NVC_BUILD_RUNTIME "Build the Nova runtime library" ON)
 include(CTest)
+if(BUILD_TESTING)
+  find_package(Python3 QUIET COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME nvp.unit
+      COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_CURRENT_SOURCE_DIR}/tests" -p test_nvp.py -v)
+    set_tests_properties(nvp.unit PROPERTIES
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      TIMEOUT 30)
+  endif()
+endif()
 if(NVC_BUILD_RUNTIME)
   add_subdirectory(runtime)
 endif()
