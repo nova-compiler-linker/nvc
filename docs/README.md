@@ -5,6 +5,7 @@
 - [前端交付说明](frontend/handoff.md)：实际输出、API、测试与限制。
 - [统一编译入口与 AST 交接](frontend/contract-status.md)：共享类型、驱动与验收边界。
 - [包管理器 `nvp` 设计](package-manager/design.md)：清单、锁文件、依赖解析、缓存、构建编排与 linker 边界。
+- [包管理器首版状态](package-manager/implementation-status.md)：当前已实现与明确未实现范围。
 - [中端构建与能力](middle-end/README.md)。
 - [AST 单文件契约](middle-end/Nova-AST交接契约-单文件版.md)：派生接口草案。
 - [Pass 范围](middle-end/passes.md)、[lowering](middle-end/lowering.md)、[Runtime ABI v1](middle-end/runtime-abi-v1.md)。
