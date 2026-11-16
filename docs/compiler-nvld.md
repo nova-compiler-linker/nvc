@@ -7,3 +7,23 @@
 LLVM 后端将 IR 生成 ELF 对象。随后使用 `nvld-object-bind --declarations --runtime-interface runtime-interface.json app.o app.abi.json app.bound.o` 计算 JCS 摘要并附加 `.nova.abi`。NVC 不链接 NVLD 或 LLVM 库。Runtime 需求来自实际 IR 调用签名，须与从共享 `nvc/runtime/ABI.h` 和真实 Runtime 归档生成的显式接口匹配。编译器不冒充 Native C 类型契约的生产者。
 
 `compiler.abi-records` 覆盖真实多模块源码、类布局与 uses、Runtime 签名、入口和错误路径。NVLD 完整链接仍负责检查全程序入口、当前选中提供者和 SDK。生成与链接 Linux ELF 的检查不等同于已在 Linux 执行。
+
+## 直接生成可执行文件
+
+```sh
+nvc --emit=exe --target x86_64-unknown-linux-gnu --package demo \
+  --abi-package-origin local:demo --abi-package-version 1.0.0 \
+  --backend /tools/nova-llvm-backend \
+  --nvld-object-bind /tools/nvld-object-bind \
+  --nvld-compiler-link /tools/nvld-compiler-link \
+  --sdk /sdk/sdk.json --runtime-interface /sdk/runtime-interface.json \
+  -o app app.nova helper.nova
+```
+
+一次语义分析后按已有 primary modules 分别 lowering，只有含 Nova main 的模块生成 adapter；所有模块以 application 对象交给 NVLD。其他受管包用 `--link-package OBJ`，纯原生辅助对象用 `--link-native OBJ`，重复选项保持顺序。工具、SDK 和 Runtime 接口路径必须显式给定，不搜索宿主编译器或隐式改用系统链接器。
+
+POSIX 宿主通过参数数组启动子进程，不经 shell。每次创建 0700 私有目录，默认结束后删除；`--save-temps NEW_DIR` 保留 IR、manifest、ABI 草稿、对象及每步机器响应，目录必须不存在，避免覆盖旧构建。后端／绑定失败保留旧可执行文件；主产物由 NVLD 原子发布。输出、map、trace 不得覆盖源文件、显式 SDK／Runtime 接口、工具或附加输入。Windows 进程驱动仍待发行阶段适配。
+
+`--link-cache-directory DIR`、`--link-map FILE`、`--link-trace FILE` 转交 NVLD。当前每次使用新私有目录，N2 的输入路径见证会使跨次源码驱动的缓存失效；对稳定对象路径的 `nvld-compiler-link` 可正常命中。持久构建目录和并发增量构建管理仍需另行实现，不把本入口称为增量构建器。完整 N3 配置使用 NVLD 请求协议。
+
+`compiler.toolchain` 使用明确标注的子进程替身检查参数、模块拆分、错误传播和旧主产物保留；真实联调另以 LLVM 18 后端、实际 Runtime 与 GNU SDK 完成跨目标链接，不能据此宣称 Linux 执行已经完成。

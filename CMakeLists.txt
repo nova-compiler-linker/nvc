@@ -143,7 +143,7 @@ if(TARGET check AND NVC_BUILD_FRONTEND AND BUILD_TESTING AND NVC_BUILD_TESTS)
 endif()
 
 if(NVC_BUILD_FRONTEND AND NVC_BUILD_MIDDLE)
-  add_library(nvc_driver STATIC lib/driver/Compiler.cpp)
+  add_library(nvc_driver STATIC lib/driver/Compiler.cpp lib/driver/Toolchain.cpp)
   target_link_libraries(nvc_driver PUBLIC nova_frontend nvc_lowering)
   target_link_libraries(nvc-middle-bench PRIVATE nova_frontend)
   target_compile_definitions(nvc-middle-bench PRIVATE NVC_HAVE_FRONTEND=1)
@@ -160,6 +160,9 @@ if(TARGET nvc AND BUILD_TESTING)
     add_test(NAME compiler.abi-records COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/check_abi_records.py" $<TARGET_FILE:nvc>)
     set_tests_properties(compiler.abi-records PROPERTIES TIMEOUT 60)
+    add_test(NAME compiler.toolchain COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/check_toolchain.py" $<TARGET_FILE:nvc>)
+    set_tests_properties(compiler.toolchain PROPERTIES TIMEOUT 60)
   endif()
   if(TARGET check)
     add_dependencies(check nvc nvc-compiler-tests)

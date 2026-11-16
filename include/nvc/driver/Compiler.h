@@ -12,4 +12,16 @@ struct Compilation {
 diagnostics::Result<Compilation> compile(const nova::FrontendOptions& frontend,
     const lowering::LoweringOptions& lowering, const std::vector<std::string>& passes = {},
     const std::optional<std::string>& primaryModule = {});
+struct ModuleCompilation {
+  std::string module;
+  lowering::BackendArtifact artifact;
+};
+struct CompilationBatch {
+  std::vector<ModuleCompilation> modules;
+  std::vector<std::string> frontend_diagnostics;
+};
+// Analyze once, lower each selected existing primary module independently.
+diagnostics::Result<CompilationBatch> compileModules(const nova::FrontendOptions& frontend,
+    const lowering::LoweringOptions& lowering, const std::vector<std::string>& passes = {},
+    const std::optional<std::string>& primaryModule = {});
 } // namespace nvc::driver
