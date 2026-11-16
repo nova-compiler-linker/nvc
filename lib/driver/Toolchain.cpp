@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
@@ -34,12 +35,13 @@ class Workspace {
 public:
   std::filesystem::path path;
   bool keep=false;
-  explicit Workspace(const std::optional<std::filesystem::path>& selected) {
+  explicit Workspace(const std::optional<std::filesystem::path>& selected,
+      const std::optional<std::filesystem::path>& parent={}) {
     if(selected) {
       path=std::filesystem::absolute(*selected);keep=true;
       if(::mkdir(path.c_str(),0700)!=0)throw std::runtime_error("save-temps directory must be new and its parent must exist: "+path.string());
     } else {
-      auto pattern=(std::filesystem::temp_directory_path()/"nvc-link-XXXXXX").string();
+      auto pattern=((parent?*parent:std::filesystem::temp_directory_path())/"nvc-link-XXXXXX").string();
       std::vector<char> name(pattern.begin(),pattern.end());name.push_back('\0');
       auto* created=::mkdtemp(name.data());
       if(!created)throw std::runtime_error("cannot create private toolchain directory");
@@ -48,6 +50,39 @@ public:
   }
   ~Workspace(){if(!keep){std::error_code error;std::filesystem::remove_all(path,error);}}
 };
+class BuildDirectory {
+  int directory_=-1,lock_=-1;
+  void close() noexcept {
+    if(lock_>=0)::close(lock_);
+    if(directory_>=0)::close(directory_);
+    lock_=directory_=-1;
+  }
+public:
+  std::optional<std::filesystem::path> path;
+  explicit BuildDirectory(const std::optional<std::filesystem::path>& selected) {
+    if(!selected)return;
+    path=std::filesystem::absolute(*selected);
+    if(::mkdir(path->c_str(),0700)!=0 && errno!=EEXIST)
+      throw std::runtime_error("cannot create persistent build directory: "+path->string());
+    directory_=::open(path->c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    struct stat info{};
+    if(directory_<0 || ::fstat(directory_,&info)!=0 || info.st_uid!=::geteuid() || (info.st_mode&0077)) {
+      close();throw std::runtime_error("build directory must be an owned private directory (mode 0700)");
+    }
+    lock_=::openat(directory_,".nvc-build.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
+    if(lock_<0 || ::fstat(lock_,&info)!=0 || !S_ISREG(info.st_mode) || info.st_uid!=::geteuid() || info.st_nlink!=1 ||
+        ::flock(lock_,LOCK_EX|LOCK_NB)!=0) {
+      close();throw std::runtime_error("build directory is locked or its lock file is unsafe");
+    }
+  }
+  ~BuildDirectory(){close();}
+  BuildDirectory(const BuildDirectory&)=delete;
+  BuildDirectory& operator=(const BuildDirectory&)=delete;
+};
+bool aliases(const std::filesystem::path& a,const std::filesystem::path& b) {
+  if(std::filesystem::weakly_canonical(a)==std::filesystem::weakly_canonical(b))return true;
+  std::error_code error;return std::filesystem::equivalent(a,b,error)&&!error;
+}
 std::string invoke(const std::filesystem::path& tool,const std::vector<std::string>& arguments,
                    const std::filesystem::path& response) {
   std::string executable=std::filesystem::absolute(tool).string();
@@ -79,7 +114,17 @@ std::string buildExecutable(const CompilationBatch& compilation,const Executable
     throw std::invalid_argument("executable mode requires modules and explicit backend, NVLD tools, SDK, Runtime interface, output and root package");
   // Capture absolute inputs before creating a private workspace. Never chdir.
   auto absolute=[](const std::filesystem::path& p){return std::filesystem::absolute(p).string();};
-  Workspace workspace(options.save_temps);
+  if(options.save_temps && options.build_directory)
+    throw std::invalid_argument("save-temps and build-directory are mutually exclusive");
+  BuildDirectory persistent(options.build_directory);
+  Workspace workspace(options.save_temps,persistent.path);
+  std::vector<std::pair<std::filesystem::path,std::filesystem::path>> pendingObjects;
+  std::vector<std::filesystem::path> protectedPaths=options.protected_inputs;
+  for(const auto& p:{options.backend,options.object_binder,options.linker,options.sdk,options.runtime_interface,options.output})protectedPaths.push_back(p);
+  if(options.map)protectedPaths.push_back(*options.map);
+  if(options.trace)protectedPaths.push_back(*options.trace);
+  protectedPaths.insert(protectedPaths.end(),options.package_objects.begin(),options.package_objects.end());
+  protectedPaths.insert(protectedPaths.end(),options.native_objects.begin(),options.native_objects.end());
   std::vector<std::string> linkArguments{"--sdk",absolute(options.sdk),"--root-package",options.root_package,"--output",absolute(options.output)};
   for(std::size_t i=0;i<compilation.modules.size();++i) {
     const auto& module=compilation.modules[i];
@@ -89,8 +134,26 @@ std::string buildExecutable(const CompilationBatch& compilation,const Executable
     write(ir,module.artifact.llvm_ir);write(record,module.artifact.abi_declarations);write(prefix.string()+".manifest.json",module.artifact.manifest);
     invoke(options.backend,{"--input",ir,"--output",object,"--emit","obj"},prefix.string()+".backend-response.json");
     invoke(options.object_binder,{"--declarations","--runtime-interface",absolute(options.runtime_interface),object,record,bound},prefix.string()+".bind-response.json");
-    linkArguments.insert(linkArguments.end(),{"--application",bound});
+    std::filesystem::path selected=bound;
+    if(persistent.path) {
+      selected=*persistent.path/("module-"+std::to_string(i)+".bound.o");
+      for(const auto& input:protectedPaths)if(aliases(selected,input))
+        throw std::invalid_argument("persistent object output aliases an input or final product: "+selected.string());
+      pendingObjects.push_back({bound,selected});
+    }
+    linkArguments.insert(linkArguments.end(),{"--application",selected.string()});
   }
+  if(!pendingObjects.empty()) {
+    // Let NVLD inspect the explicit SDK, including CRT/archive paths which the
+    // compiler does not parse. This must happen before replacing stable objects.
+    std::vector<std::string> preflight{"--sdk",absolute(options.sdk),"--root-package",options.root_package,"--output",absolute(options.output)};
+    for(const auto& pair:pendingObjects)preflight.insert(preflight.end(),{"--application",pair.first.string(),"--check-output",pair.second.string()});
+    for(const auto& p:options.package_objects)preflight.insert(preflight.end(),{"--package",absolute(p)});
+    for(const auto& p:options.native_objects)preflight.insert(preflight.end(),{"--native",absolute(p)});
+    invoke(options.linker,preflight,workspace.path/"preflight-response.json");
+  }
+  // Publish only after all modules bind and the SDK path check succeeds.
+  for(const auto& pair:pendingObjects)std::filesystem::rename(pair.first,pair.second);
   for(const auto& p:options.package_objects)linkArguments.insert(linkArguments.end(),{"--package",absolute(p)});
   for(const auto& p:options.native_objects)linkArguments.insert(linkArguments.end(),{"--native",absolute(p)});
   if(options.cache_directory)linkArguments.insert(linkArguments.end(),{"--cache-directory",absolute(*options.cache_directory)});

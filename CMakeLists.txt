@@ -179,7 +179,7 @@ if(TARGET nvc AND BUILD_TESTING)
   endif()
 endif()
 
-if(BUILD_TESTING AND Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+if(BUILD_TESTING AND UNIX AND Python3_Interpreter_FOUND AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   add_executable(nvc-math-tests tests/runtime/math_test.cpp packages/math/Math.cpp)
   target_include_directories(nvc-math-tests PRIVATE include)
   target_compile_features(nvc-math-tests PRIVATE cxx_std_17)

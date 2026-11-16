@@ -24,6 +24,6 @@ nvc --emit=exe --target x86_64-unknown-linux-gnu --package demo \
 
 POSIX 宿主通过参数数组启动子进程，不经 shell。每次创建 0700 私有目录，默认结束后删除；`--save-temps NEW_DIR` 保留 IR、manifest、ABI 草稿、对象及每步机器响应，目录必须不存在，避免覆盖旧构建。后端／绑定失败保留旧可执行文件；主产物由 NVLD 原子发布。输出、map、trace 不得覆盖源文件、显式 SDK／Runtime 接口、工具或附加输入。Windows 进程驱动仍待发行阶段适配。
 
-`--link-cache-directory DIR`、`--link-map FILE`、`--link-trace FILE` 转交 NVLD。当前每次使用新私有目录，N2 的输入路径见证会使跨次源码驱动的缓存失效；对稳定对象路径的 `nvld-compiler-link` 可正常命中。持久构建目录和并发增量构建管理仍需另行实现，不把本入口称为增量构建器。完整 N3 配置使用 NVLD 请求协议。
+`--link-cache-directory DIR`、`--link-map FILE`、`--link-trace FILE` 转交 NVLD。默认每次使用新私有目录，N2 的输入路径见证会使跨次源码驱动的缓存失效。指定 `--build-directory DIR` 可保留稳定对象路径，配合 `--link-cache-directory` 让后续调用验证并复用解析；真实 math 程序已检查命中。目录必须由当前用户拥有、权限为 0700，拒绝目录符号链接和不安全锁文件，并以独占非阻塞锁拒绝并发写入。每次仍完整编译源码，在私有子目录绑定全部对象成功后，先由 NVLD 对完整 SDK／CRT／归档快照验证待写路径，再原子替换稳定对象并正式链接；不会复用旧编译结果。该选项与 `--save-temps` 互斥，稳定对象不得覆盖源码、SDK、附加输入或最终产品。完整 N3 配置使用 NVLD 请求协议。
 
 `compiler.toolchain` 使用明确标注的子进程替身检查参数、模块拆分、错误传播和旧主产物保留；真实联调另以 LLVM 18 后端、实际 Runtime 与 GNU SDK 完成跨目标链接，不能据此宣称 Linux 执行已经完成。

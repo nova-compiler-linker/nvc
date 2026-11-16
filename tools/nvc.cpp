@@ -52,6 +52,7 @@ int main(int argc, char** argv) {
       else if (option == "--nvld-compiler-link") executable.linker=value();
       else if (option == "--sdk") executable.sdk=value();
       else if (option == "--runtime-interface") executable.runtime_interface=value();
+      else if (option == "--build-directory") executable.build_directory=value();
       else if (option == "--save-temps") executable.save_temps=value();
       else if (option == "--link-cache-directory") executable.cache_directory=value();
       else if (option == "--link-map") executable.map=value();
@@ -64,7 +65,7 @@ int main(int argc, char** argv) {
       else if (option == "--entrypoint") lowering.emit_entrypoint = true;
       else if (option == "--help" || option == "-h") {
         std::cout << "usage: nvc --target x86_64-unknown-linux-gnu [--entrypoint] [-o FILE.ll] [--manifest FILE.json] [--primary-module NAME] [--abi-declarations FILE.json --abi-package-origin ORIGIN --abi-package-version VERSION] [--pass NAME] [--package NAME] FILE.nova...\n";
-        std::cout << "executable mode: --emit=exe -o FILE --abi-package-origin ORIGIN --abi-package-version VERSION --backend FILE --nvld-object-bind FILE --nvld-compiler-link FILE --sdk FILE --runtime-interface FILE [--save-temps NEW_DIR] [--link-package OBJ] [--link-native OBJ] [--link-cache-directory DIR] [--link-map FILE] [--link-trace FILE]\n";
+        std::cout << "executable mode: --emit=exe -o FILE --abi-package-origin ORIGIN --abi-package-version VERSION --backend FILE --nvld-object-bind FILE --nvld-compiler-link FILE --sdk FILE --runtime-interface FILE [--save-temps NEW_DIR|--build-directory DIR] [--link-package OBJ] [--link-native OBJ] [--link-cache-directory DIR] [--link-map FILE] [--link-trace FILE]\n";
         return 0;
       } else if (!option.empty() && option[0] == '-') throw std::invalid_argument("unknown option: " + option);
       else frontend.inputFiles.push_back(option);
@@ -77,7 +78,7 @@ int main(int argc, char** argv) {
         throw std::invalid_argument("executable mode requires output, backend, both NVLD tools, SDK and Runtime interface");
       executable.output=output;executable.root_package=frontend.packageName;lowering.emit_entrypoint=true;
     } else {
-      if(!executable.backend.empty()||!executable.object_binder.empty()||!executable.linker.empty()||!executable.sdk.empty()||!executable.runtime_interface.empty()||executable.save_temps||executable.cache_directory||executable.map||executable.trace||!executable.package_objects.empty()||!executable.native_objects.empty())
+      if(!executable.backend.empty()||!executable.object_binder.empty()||!executable.linker.empty()||!executable.sdk.empty()||!executable.runtime_interface.empty()||executable.save_temps||executable.build_directory||executable.cache_directory||executable.map||executable.trace||!executable.package_objects.empty()||!executable.native_objects.empty())
         throw std::invalid_argument("link toolchain options require --emit=exe");
       if (!output.empty() && manifest.empty()) manifest = output + ".json";
     }
@@ -103,6 +104,7 @@ int main(int argc, char** argv) {
       for(std::size_t j=0;j<i;++j)if(aliases(outputs[i],outputs[j]))throw std::invalid_argument("output artifacts must be distinct");
     }
     if(emit=="exe") {
+      for(const auto& input:protectedInputs)executable.protected_inputs.push_back(input);
       auto batch=nvc::driver::compileModules(frontend,lowering,passes,primaryModule);
       if(!batch) {
         nvc::diagnostics::TextConsumer printer(std::cerr);nvc::diagnostics::Engine engine(printer);engine.emit(batch.error());return 1;
