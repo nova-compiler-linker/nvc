@@ -4,7 +4,7 @@
 #include <vector>
 
 namespace nvc::lowering {
-struct BackendArtifact { std::string llvm_ir, manifest; };
+struct BackendArtifact { std::string llvm_ir, manifest, abi_declarations; };
 // Pass selection is explicit. The implementation order is not an optimization
 // level. Public exports are always preserved for an explicitly selected internalize.
 diagnostics::Result<BackendArtifact> compile(const nova::ast::v1::TranslationUnit& input,

@@ -2,7 +2,8 @@
 
 namespace nvc::driver {
 diagnostics::Result<Compilation> compile(const nova::FrontendOptions& frontend,
-    const lowering::LoweringOptions& options, const std::vector<std::string>& passes) {
+    const lowering::LoweringOptions& options, const std::vector<std::string>& passes,
+    const std::optional<std::string>& primaryModule) {
   auto result = nova::compileFrontend(frontend);
   if (!result.success || !result.translationUnit) {
     diagnostics::Registry registry;
@@ -14,6 +15,19 @@ diagnostics::Result<Compilation> compile(const nova::FrontendOptions& frontend,
     diagnostics::Failure failure(std::move(messages));
     failure.addContext({"stage", "frontend", {}});
     return failure;
+  }
+  if(primaryModule) {
+    auto& unit=*result.translationUnit;
+    std::vector<nova::ast::v1::ModuleId> selected;
+    for(auto id:unit.primary_modules) {
+      const auto& module=unit.modules.at(id.value-1);
+      if(module.module_name==*primaryModule || module.package_name+"::"+module.module_name==*primaryModule)selected.push_back(id);
+    }
+    if(selected.size()!=1) {
+      diagnostics::Registry registry;
+      return diagnostics::Failure((diagnostics::DiagnosticBuilder(registry.get("lowering_invalid_ast"))<<"primary module must name exactly one source module").build());
+    }
+    unit.primary_modules=std::move(selected);
   }
   auto artifact = lowering::compile(*result.translationUnit, options, passes);
   if (!artifact) return std::move(artifact.error());

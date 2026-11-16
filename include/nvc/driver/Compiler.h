@@ -10,5 +10,6 @@ struct Compilation {
 // Source files -> checked Typed AST -> optimized, verified LLVM IR + manifest.
 // No backend or Runtime is linked; target and pass selection remain explicit.
 diagnostics::Result<Compilation> compile(const nova::FrontendOptions& frontend,
-    const lowering::LoweringOptions& lowering, const std::vector<std::string>& passes = {});
+    const lowering::LoweringOptions& lowering, const std::vector<std::string>& passes = {},
+    const std::optional<std::string>& primaryModule = {});
 } // namespace nvc::driver
