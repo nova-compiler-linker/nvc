@@ -613,6 +613,23 @@ bool ContractEmitter::emit(cu::TranslationUnit& out) {
       out.modules[i].imports[j].module = cu::ModuleId{moduleIds[importPatch[i].second[j]]};
     }
   }
+  // Declaration ownership is independent of the primary input order. The
+  // placeholder written while walking declarations must be replaced for every
+  // function, member, parameter and imported builtin before lowering sees it.
+  for (const auto& entry : declIds_) {
+    const Decl* declaration = entry.first;
+    ModuleInfo* sourceModule = declaration->module;
+    for (const Scope* scope = declaration->scope; !sourceModule && scope; scope = scope->parent)
+      sourceModule = scope->module;
+    if (!sourceModule && declaration->ownerClass && declaration->ownerClass->decl)
+      sourceModule = declaration->ownerClass->decl->module;
+    auto owner = moduleIds.find(sourceModule);
+    if (owner == moduleIds.end()) {
+      emissionFailed_ = true;
+      continue;
+    }
+    out.declarations[entry.second - 1].module = cu::ModuleId{owner->second};
+  }
   // Scope.module ownership: the package scope uses the first primary module as
   // its representative module (契约 §3.2).
   std::uint32_t representativeId = 1;
