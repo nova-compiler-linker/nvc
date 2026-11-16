@@ -1,6 +1,6 @@
 # NVC 与 NVLD 的对象交接
 
-`nvc --target x86_64-unknown-linux-gnu --package demo --primary-module app --entrypoint --abi-declarations app.abi.json --abi-package-origin local:demo --abi-package-version 1.0.0 -o app.ll app.nova helper.nova` 从真实 Typed AST 和通过 Pass 后的 IR 生成语义声明。一个对象对应一个已有 primary module；未选模块仍参与语义分析，但以导入处理。多主模块时必须显式选择；不从文件顺序猜对象身份。
+`nvc --target x86_64-unknown-linux-gnu --package demo --primary-module app --entrypoint --abi-declarations app.abi.json --abi-package-origin local:demo --abi-package-version 1.0.0 -o app.ll app.nova helper.nova` 从真实 Typed AST 和完成 lowering 的物理 ABI 生成语义声明；在 Pass 删除无用原型之前冻结，保留影响代码生成的布局依赖。最终 IR 仍须通过优化和交付校验，公共导出签名受 Pass 管线保护。一个对象对应一个已有 primary module；未选模块仍参与语义分析，但以导入处理。多主模块时必须显式选择；不从文件顺序猜对象身份。
 
 包来源与版本必须显式提供。`--entrypoint` 生成 C `main` adapter，并在 ABI 模式导出对应 Nova 入口。普通 IR 模式保持原行为。声明记录实际函数 physical signature、存储、冻结类布局、继承、槽位和跨模块 allocation／field／virtual／direct uses。源码位置使用 NVLD 要求的 UTF-8 标量列；不改变 NVC 自身诊断的字节列。目标最低 OS／libc 固定为当前 GNU profile 的 4.19／2.36，Runtime 为 v1；不是从宿主探测。
 

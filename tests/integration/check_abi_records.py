@@ -39,6 +39,7 @@ with tempfile.TemporaryDirectory(prefix='nvc-abi-') as temporary:
     runtime={r['symbol']:r['physical'] for r in extension['runtime-requirements']}
     assert '__nova_rt_v1_write' in runtime and runtime['__nova_rt_v1_write']['result']['type']=='void'
     old=record.read_bytes();run(['--primary-module','app','--entrypoint']);assert record.read_bytes()==old
+    run(['--primary-module','app','--entrypoint','--pass','strip-dead-prototypes','--pass','globaldce']);assert record.read_bytes()==old
     run(['--primary-module','helper'])
     library=json.loads(record.read_text());assert library['extensions']['nvc-2.0-static-link']['entry'] is None
     assert all(e['identity']['module']=='helper' for e in library['provides'])
@@ -49,4 +50,17 @@ with tempfile.TemporaryDirectory(prefix='nvc-abi-') as temporary:
     assert main.read_bytes()==before
     run(['--primary-module','app','--abi-declarations',str(ir)],expected=2)
     run(['--primary-module','app','--abi-package-origin',''],expected=2)
+    math=root/'math-user.nova'
+    math.write_text('import math; function main() -> int { if math::PI<math::E { return 1; } return math::abs(-42)+int(math::sin(0.0)+math::cos(0.0)+math::sqrt(4.0)+math::abs(-1.5)); }')
+    run(['--entrypoint'],sources=(math,))
+    record_=json.loads(record.read_text())
+    math_needs=[e for e in record_['needs'] if e['identity']['package']=='math']
+    assert {e['identity']['name'] for e in math_needs}=={'PI','E','abs','sin','cos','sqrt'}
+    assert all(e['identity']['module']=='math' and e['contract']['symbol'].startswith(('_NV4math4math','_NVG4math4math')) for e in math_needs)
+    abs_params=[e['identity']['params'][0]['type'] for e in math_needs if e['identity']['name']=='abs']
+    assert sorted(abs_params)==['float','int']
+    original=record.read_bytes()
+    math.write_text('import math; function main() -> int { math::PI=0.0; return 0; }')
+    run(['--entrypoint'],sources=(math,),expected=1)
+    assert record.read_bytes()==original
 print('real module identities, frozen layouts, uses, Runtime signatures and rejection checks passed')
