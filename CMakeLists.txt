@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(nvc LANGUAGES CXX)
+project(nvc VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -158,6 +158,7 @@ if(NVC_BUILD_FRONTEND AND NVC_BUILD_MIDDLE)
   target_link_libraries(nvc-middle-bench PRIVATE nova_frontend)
   target_compile_definitions(nvc-middle-bench PRIVATE NVC_HAVE_FRONTEND=1)
   add_executable(nvc tools/nvc.cpp)
+  target_compile_definitions(nvc PRIVATE NVC_VERSION="${PROJECT_VERSION}")
   target_link_libraries(nvc PRIVATE nvc_driver)
 endif()
 

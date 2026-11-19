@@ -9,6 +9,9 @@
 #include <io.h>
 #include <cstdio>
 #endif
+#ifndef NVC_VERSION
+#define NVC_VERSION "dev"
+#endif
 
 namespace {
 void write(const std::string& path, const std::string& text) {
@@ -24,6 +27,10 @@ int main(int argc, char** argv) {
   // Preserve the exact IR bytes used by the delivery manifest fingerprint.
   if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 2;
 #endif
+  if (argc == 2 && std::string(argv[1]) == "--version") {
+    std::cout << "nvc " << NVC_VERSION << '\n';
+    return std::cout ? 0 : 2;
+  }
   try {
     nova::FrontendOptions frontend;
     nvc::lowering::LoweringOptions lowering;
