@@ -177,6 +177,12 @@ if(TARGET nvc AND BUILD_TESTING)
     add_test(NAME compiler.nvp-toolchain COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/check_nvp_toolchain.py" $<TARGET_FILE:nvc>)
     set_tests_properties(compiler.nvp-toolchain PROPERTIES TIMEOUT 60)
+    if(TARGET nova-llvm-backend)
+      add_test(NAME compiler.nvp-real-backend COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/check_nvp_real_backend.py"
+        $<TARGET_FILE:nvc> $<TARGET_FILE:nova-llvm-backend>)
+      set_tests_properties(compiler.nvp-real-backend PROPERTIES TIMEOUT 60)
+    endif()
   endif()
   if(TARGET check)
     add_dependencies(check nvc nvc-compiler-tests)
