@@ -161,3 +161,5 @@ macOS 可先安装 `llvm@18`，将上述路径替换为 `$(brew --prefix llvm@18
 ### CI 与二进制发布
 
 [CI 状态](https://github.com/nova-compiler-linker/nvc/actions/workflows/ci.yml) · [下载 Release](https://github.com/nova-compiler-linker/nvc/releases) · [平台、用法与验证范围](docs/releases.md)
+
+NVC 与 NVLD 的真实 ABI 记录交接见 [编译器交接](docs/compiler-nvld.md)。

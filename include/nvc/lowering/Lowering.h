@@ -24,12 +24,17 @@ struct RuntimeABI {
   std::string exit_symbol = "__nova_exit";
   std::int32_t bounds_code = 2001, arithmetic_code = 2002, conversion_code = 2005, zero_step_code = 2005;
 };
+struct AbiRecordOptions {
+  std::string package_origin, package_version;
+  std::string minimum_os = "4.19", minimum_libc = "2.36", runtime_minimum = "1.0.0";
+};
 struct LoweringOptions {
   ir::TargetDescription target; // required, never inferred from the host
   RuntimeABI runtime;
   // Explicit choice for the contract P03: mathematical range induction uses i64,
   // never exposing out-of-i32 terminal values or inventing an extra trap.
   bool wide_range_induction = true;
+  std::optional<AbiRecordOptions> abi_record;
   bool emit_entrypoint = false; // exactly one primary Nova main(), else library
   // Explicit native/exported symbol overrides keyed by one-based DeclId.
   // ImportedNative declarations require this map; no guessed native ABI name.
@@ -51,6 +56,12 @@ struct ClassMetadata {
   std::vector<FieldLayout> fields;
   std::vector<MethodLayout> methods;
 };
+struct AbiUse {
+  std::uint32_t declaration = 0;
+  std::string operation, member;
+  std::optional<std::size_t> slot;
+  nova::ast::v1::SourceSpan source{};
+};
 struct LoweredModule {
   // Destruction order matters: module first, then its Context.
   std::unique_ptr<ir::Context> context;
@@ -60,6 +71,7 @@ struct LoweredModule {
   std::vector<Export> exports;
   std::vector<Export> imports;
   std::vector<ClassMetadata> classes;
+  std::vector<AbiUse> abi_uses;
 };
 
 // Validates the read-only Typed AST before producing owned IR. Failure never
@@ -70,5 +82,7 @@ diagnostics::Result<LoweredModule> lower(const nova::ast::v1::TranslationUnit& u
 // This is also the bridge for modules constructed by existing middle-end users.
 diagnostics::Result<std::string> emitBackendIR(const ir::Module& module);
 std::string emitBackendManifest(const LoweredModule& module);
+diagnostics::Result<std::string> emitAbiDeclarations(const nova::ast::v1::TranslationUnit& unit,
+    const LoweredModule& module, const AbiRecordOptions& options);
 
 } // namespace nvc::lowering

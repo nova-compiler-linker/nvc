@@ -132,6 +132,7 @@ Value* Lowerer::construct(const ast::ConstructExpr& n) {
     if (a.binding != parameter.binding || !sameType(parameter.type, expression(a.expression).info.type)) fail("lowering_invalid_ast", "constructor argument binding mismatch");
     arguments.push_back(emit(a.expression)); if (block_->terminated()) return nullptr;
   }
+  noteAbiUse(n.class_decl,"allocation");
   auto& layout = classLayout(n.class_decl);
   auto& object = heap(layout.size, layout.alignment, layout.pointers);
   installVtable(object, n.class_decl);
@@ -249,6 +250,11 @@ void Lowerer::entrypoint() {
   }
   if(!main)fail("lowering_invalid_ast","executable has no Nova main");
   auto* target=functions_.at(main->value);
+  if(options_.abi_record) {
+    target->setLinkage(ir::Linkage::External);
+    bool listed=false;for(const auto& symbol:output_.exports)listed|=symbol.declaration==main->value && symbol.symbol==target->name();
+    if(!listed)output_.exports.push_back({main->value,target->name(),signature(*target)});
+  }
   if(target->name()=="main")fail("lowering_invalid_ast","Nova main symbol collides with the C entry adapter");
   auto& entry=module().addFunction("main",context().intType(32),{});function_=&entry;block_=&entry.addBlock();roots_=nullptr;
   auto& value=builder().call(*target,{});Value* status=&value;

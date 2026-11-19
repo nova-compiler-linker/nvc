@@ -1,6 +1,7 @@
 #include "nova/Sema/Sema.h"
 
 #include <algorithm>
+#include <cstring>
 #include <set>
 
 namespace nova {
@@ -178,12 +179,29 @@ void Sema::createBuiltinModules() {
     }
     return fn;
   };
-  makeMath("sqrt", bty_.Float, {bty_.Float});
-  makeMath("abs", bty_.Int, {bty_.Int});
-  makeMath("fabs", bty_.Float, {bty_.Float});
-  makeMath("floor", bty_.Float, {bty_.Float});
-  makeMath("ceil", bty_.Float, {bty_.Float});
-  makeMath("pow", bty_.Float, {bty_.Float, bty_.Float});
+  auto makeConstant=[&](const std::string& name,double value) {
+    auto* declaration=ctx.make<Decl>();declaration->kind=Decl::Kind::Var;
+    declaration->name=name;declaration->span=mspan;declaration->module=mathModule_;
+    declaration->visibility=Visibility::Public;declaration->synthesized=true;
+    auto* variable=ctx.make<VarDecl>();declaration->var=variable;variable->decl=declaration;
+    variable->type=bty_.Float;variable->storage=Storage::GlobalConstant;
+    variable->bindingReadonly=true;variable->objectReadonly=true;
+    auto* literal=ctx.make<FloatLit>();literal->kind=ExprKind::FloatLit;
+    literal->span=mspan;literal->synthesized=true;literal->value=value;
+    static_assert(sizeof(literal->bits)==sizeof(value));std::memcpy(&literal->bits,&value,sizeof(value));
+    literal->info.type=bty_.Float;literal->info.category=Category::Value;
+    variable->initializer=literal;
+    mathModule_->decls.push_back(declaration);mathModule_->scope->add(declaration);
+  };
+#define NOVA_MATH_INT1(name, bridge, symbol, implementation) makeMath(#name,bty_.Int,{bty_.Int});
+#define NOVA_MATH_FLOAT1(name, bridge, symbol, implementation) makeMath(#name,bty_.Float,{bty_.Float});
+#define NOVA_MATH_FLOAT2(name, bridge, symbol, implementation) makeMath(#name,bty_.Float,{bty_.Float,bty_.Float});
+#define NOVA_MATH_CONSTANT(name, bridge, symbol, value) makeConstant(#name,value);
+#include "nova/Std/Math.def"
+#undef NOVA_MATH_INT1
+#undef NOVA_MATH_FLOAT1
+#undef NOVA_MATH_FLOAT2
+#undef NOVA_MATH_CONSTANT
 }
 
 // ---------------------------------------------------------------------------

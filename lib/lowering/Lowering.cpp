@@ -35,6 +35,11 @@ private:
   const ast::TranslationUnit& unit_;
   const LoweringOptions& options_;
   LoweredModule output_;
+  void noteAbiUse(ast::DeclId declaration, std::string operation, std::string member = {},
+                  std::optional<std::size_t> slot = {}) {
+    if(options_.abi_record) output_.abi_uses.push_back({declaration.value,std::move(operation),
+        std::move(member),slot,current_?current_->span:ast::SourceSpan{}});
+  }
   diagnostics::Registry registry_;
   diagnostics::SourceManager sources_;
   std::vector<diagnostics::FileId> files_;
@@ -773,13 +778,16 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
       if (e.info.access.may_write_place && ((v.binding == ast::BindingMode::Value && v.binding_readonly) || v.binding == ast::BindingMode::ReadOnlyAlias || v.binding == ast::BindingMode::CallReadOnlyAlias)) fail("lowering_invalid_ast", "readonly variable advertised as writable");
       auto found = slots_.find(n.declaration.value);
       if (found != slots_.end()) return v.binding == ast::BindingMode::Value ? found->second : &borrowAddress(*found->second);
-      auto global = globals_.find(n.declaration.value); if (global != globals_.end()) return global->second;
+      auto global = globals_.find(n.declaration.value); if (global != globals_.end()) {
+        noteAbiUse(n.declaration,"storage-access"); return global->second;
+      }
       // A resolved, unqualified instance field uses this method's explicit self.
       // Field identity and layout are already known; no name lookup is repeated.
       if (v.storage == ast::Storage::InstanceField) {
         const auto& method = function({function_id_});
         const auto& owner = declaration({function_id_}).owner_class;
         if (!method.self_parameter || !owner) fail("lowering_invalid_ast", "instance field requires an enclosing receiver");
+        noteAbiUse(*owner,"field-access",declaration(n.declaration).name);
         auto& layout = classLayout(*owner);
         auto field = layout.fields.find(n.declaration.value);
         auto self = slots_.find(method.self_parameter->value);
@@ -960,6 +968,7 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
     [&](const ast::FieldExpr& n) -> Value* {
       auto& object = objectValue(n.object);
       const auto& field = declaration(n.field); if (!field.owner_class) fail("lowering_invalid_ast", "field has no owning class");
+      noteAbiUse(*field.owner_class,"field-access",field.name);
       auto& layout = classLayout(*field.owner_class); auto found = layout.fields.find(n.field.value);
       if (found == layout.fields.end()) fail("lowering_invalid_ast", "instance field missing from class layout");
       return &offset(object, found->second);
@@ -1199,11 +1208,13 @@ Value* Lowerer::lowerCall(const ast::CallExpr& n) {
     auto& layout = classLayout(receiver_type->declaration);
     auto method = std::find(layout.methods.begin(), layout.methods.end(), n.callee.value);
     if (method == layout.methods.end()) fail("lowering_invalid_ast", "method absent from static receiver vtable");
+    noteAbiUse(receiver_type->declaration,"virtual-call",{},static_cast<std::size_t>(method-layout.methods.begin()));
     auto& table = readAt(*receiver, 0, context().pointerType()); auto& address = readAt(table, 24+static_cast<std::size_t>(method-layout.methods.begin())*8, context().pointerType());
     std::vector<const Type*> parameters; for (const auto& a : target->second->arguments()) parameters.push_back(&a->type());
     call = &mark(builder().indirectCall(address, target->second->returnType(), parameters, arguments));call->setCallABI(*target->second);
   } else {
     if (n.dispatch != ast::DispatchKind::Direct && n.dispatch != ast::DispatchKind::Super) fail("lowering_invalid_ast", "invalid call dispatch kind");
+    noteAbiUse(n.callee,"direct-call");
     call = &mark(builder().call(*target->second, arguments));
   }
   if (!deferred && f.result.mode != ast::ResultMode::Value && f.linkage != ast::Linkage::ImportedNative) borrow_handles_.insert(call);

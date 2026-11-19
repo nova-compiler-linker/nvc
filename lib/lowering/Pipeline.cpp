@@ -8,6 +8,12 @@ diagnostics::Result<BackendArtifact> compile(const nova::ast::v1::TranslationUni
                                               const std::vector<std::string>& passes) {
   auto lowered=lower(input,options);
   if(!lowered){lowered.error().addContext({"stage","lowering",{}});return std::move(lowered.error());}
+  std::string abi;
+  if(options.abi_record) {
+    auto record=emitAbiDeclarations(input,lowered.value(),*options.abi_record);
+    if(!record)return std::move(record.error());
+    abi=std::move(record.value());
+  }
   diagnostics::Registry registry;
   diagnostics::PipelineBuilder pipeline(registry);
   middle::PassManager manager;
@@ -21,6 +27,6 @@ diagnostics::Result<BackendArtifact> compile(const nova::ast::v1::TranslationUni
   auto status=pipeline.run();if(!status)return std::move(status.error());
   auto ir=emitBackendIR(*lowered.value().module);
   if(!ir){ir.error().addContext({"stage","backend-delivery",{}});return std::move(ir.error());}
-  return BackendArtifact{std::move(ir.value()),emitBackendManifest(lowered.value())};
+  return BackendArtifact{std::move(ir.value()),emitBackendManifest(lowered.value()),std::move(abi)};
 }
 } // namespace nvc::lowering

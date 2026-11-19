@@ -1,0 +1,13 @@
+// Shared semantic signatures, native wrappers and object-record declarations.
+// name, C++ bridge identifier, physical symbol, implementation / constant.
+NOVA_MATH_INT1(abs, abs_int, "_NV4math4math3abs_iE", checkedAbs)
+NOVA_MATH_FLOAT1(abs, abs_float, "_NV4math4math3abs_fE", std::fabs)
+NOVA_MATH_FLOAT1(fabs, fabs_float, "_NV4math4math4fabs_fE", std::fabs)
+NOVA_MATH_FLOAT1(sin, sin_float, "_NV4math4math3sin_fE", std::sin)
+NOVA_MATH_FLOAT1(cos, cos_float, "_NV4math4math3cos_fE", std::cos)
+NOVA_MATH_FLOAT1(sqrt, sqrt_float, "_NV4math4math4sqrt_fE", std::sqrt)
+NOVA_MATH_FLOAT1(floor, floor_float, "_NV4math4math5floor_fE", std::floor)
+NOVA_MATH_FLOAT1(ceil, ceil_float, "_NV4math4math4ceil_fE", std::ceil)
+NOVA_MATH_FLOAT2(pow, pow_float, "_NV4math4math3pow_ffE", std::pow)
+NOVA_MATH_CONSTANT(PI, pi_float, "_NVG4math4math2PI", 3.141592653589793238462643383279502884)
+NOVA_MATH_CONSTANT(E, e_float, "_NVG4math4math1E", 2.718281828459045235360287471352662498)

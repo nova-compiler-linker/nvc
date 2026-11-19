@@ -54,6 +54,24 @@ void compileSample(const std::string& name, const std::vector<std::string>& modu
 
 } // namespace
 
+TEST(declarations_keep_actual_module_owners) {
+  auto result=compileFrontendFromMemory({{"main.nova","function main() -> int { let x = math::sqrt(4.0); return lib::value(); }"},
+      {"lib.nova","function value() -> int { return 7; }"}},"demo");
+  EXPECT(result.success && result.translationUnit.has_value());
+  if(!result.translationUnit) return;
+  const auto& unit=*result.translationUnit;
+  bool sawMain=false,sawLib=false,sawMath=false;
+  for(const auto& module:unit.modules) for(auto id:module.declarations) {
+    const auto& declaration=unit.declarations[id.value-1];
+    const auto& owner=unit.modules[declaration.module.value-1];
+    EXPECT(owner.package_name==module.package_name && owner.module_name==module.module_name);
+    sawMain |= owner.module_name=="main" && declaration.name=="main";
+    sawLib |= owner.module_name=="lib" && declaration.name=="value";
+    sawMath |= owner.package_name=="math" && owner.module_name=="math" && declaration.name=="sqrt";
+  }
+  EXPECT(sawMain && sawLib && sawMath);
+}
+
 TEST(spec_sample_gcd) { compileSample("gcd.nova"); }
 TEST(spec_sample_gcd_recursion) { compileSample("gcd_递归.nova"); }
 TEST(spec_sample_hanoi) { compileSample("hanoi.nova"); }
