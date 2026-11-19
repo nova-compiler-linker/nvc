@@ -34,11 +34,15 @@ target_include_directories(nova_backend_codegen SYSTEM PUBLIC "${LLVM_INCLUDE_DI
 target_link_libraries(nova_backend_codegen PUBLIC "${LLVM_SHARED_LIBRARY}")
 
 add_executable(nova-llvm-backend src/main.cpp)
+target_compile_definitions(nova-llvm-backend PRIVATE NOVA_BACKEND_VERSION="${PROJECT_VERSION}")
 target_link_libraries(nova-llvm-backend PRIVATE nova_backend_codegen)
 
 include(CTest)
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME nova-backend-version COMMAND nova-llvm-backend --version)
+  set_tests_properties(nova-backend-version PROPERTIES
+    PASS_REGULAR_EXPRESSION "nova-llvm-backend 0.2.0")
   add_test(NAME nova-backend-smoke
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_backend.py
             $<TARGET_FILE:nova-llvm-backend>)

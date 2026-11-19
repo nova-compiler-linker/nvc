@@ -7,6 +7,10 @@
 #include <string_view>
 #include <utility>
 
+#ifndef NOVA_BACKEND_VERSION
+#define NOVA_BACKEND_VERSION "dev"
+#endif
+
 namespace {
 struct Arguments {
   std::string input;
@@ -95,6 +99,11 @@ bool parseArgs(int argc, char **argv, Arguments &args, bool &help) {
 } // namespace
 
 int main(int argc, char **argv) {
+  if (argc == 2 && std::string_view(argv[1]) == "--version") {
+    llvm::outs() << "nova-llvm-backend " << NOVA_BACKEND_VERSION
+                 << " (LLVM " << LLVM_VERSION_STRING << ")\n";
+    return 0;
+  }
   Arguments args;
   bool help = false;
   if (!parseArgs(argc, argv, args, help)) {
