@@ -173,6 +173,9 @@ if(TARGET nvc AND BUILD_TESTING)
     add_test(NAME compiler.toolchain COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/check_toolchain.py" $<TARGET_FILE:nvc>)
     set_tests_properties(compiler.toolchain PROPERTIES TIMEOUT 60)
+    add_test(NAME compiler.nvp-toolchain COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/check_nvp_toolchain.py" $<TARGET_FILE:nvc>)
+    set_tests_properties(compiler.nvp-toolchain PROPERTIES TIMEOUT 60)
   endif()
   if(TARGET check)
     add_dependencies(check nvc nvc-compiler-tests)
