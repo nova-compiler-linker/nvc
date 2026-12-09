@@ -63,6 +63,7 @@ int main(int argc, char** argv) {
       else if (option == "-o" || option == "--output") output = value();
       else if (option == "--pass") passes.push_back(value());
       else if (option == "--entrypoint") lowering.emit_entrypoint = true;
+      else if (option == "--verify-each") lowering.verify_each_pass = true;
       else if (option == "--help" || option == "-h") {
         std::cout << "usage: nvc --target x86_64-unknown-linux-gnu [--entrypoint] [-o FILE.ll] [--manifest FILE.json] [--primary-module NAME] [--abi-declarations FILE.json --abi-package-origin ORIGIN --abi-package-version VERSION] [--pass NAME] [--package NAME] FILE.nova...\n";
         std::cout << "executable mode: --emit=exe -o FILE --abi-package-origin ORIGIN --abi-package-version VERSION --backend FILE --nvld-object-bind FILE --nvld-compiler-link FILE --sdk FILE --runtime-interface FILE [--save-temps NEW_DIR|--build-directory DIR] [--link-package OBJ] [--link-native OBJ] [--link-cache-directory DIR] [--link-map FILE] [--link-trace FILE]\n";

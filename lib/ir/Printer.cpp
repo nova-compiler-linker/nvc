@@ -6,6 +6,8 @@
 #include <sstream>
 #include <set>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace nvc::ir {
 namespace {
@@ -75,7 +77,7 @@ const char* predicateText(Predicate predicate) {
 class FunctionPrinter {
 public:
   FunctionPrinter(std::ostream& output, const Function& function) : output_(output) {
-    std::set<std::string> reserved;
+    std::unordered_set<std::string> reserved;
     auto reserve = [&](const Value& value) { if (!value.localName().empty()) reserved.insert(value.localName()); };
     for (const auto& argument : function.arguments()) reserve(*argument);
     for (const auto& block : function.blocks()) {
@@ -212,14 +214,16 @@ public:
 
 private:
   std::ostream& output_;
-  std::map<const Value*, std::string> names_;
+  std::unordered_map<const Value*, std::string> names_;
 };
 } // namespace
 
-std::string print(const Module& module) {
-  const auto diagnostics = verify(module);
-  if (!diagnostics.empty())
-    throw std::invalid_argument("cannot print invalid IR: " + diagnostics.front().message);
+std::string print(const Module& module, bool verify_first) {
+  if (verify_first) {
+    const auto diagnostics = verify(module);
+    if (!diagnostics.empty())
+      throw std::invalid_argument("cannot print invalid IR: " + diagnostics.front().message);
+  }
   std::ostringstream output;
   output << "source_filename = " << quote(module.name()) << "\n";
   if (!module.target().data_layout.empty())
@@ -269,19 +273,23 @@ std::string print(const Module& module) {
   }
 
   for (const auto& function : module.functions()) {
-    output << "\n" << (function->isDeclaration() ? "declare " : "define ")
+    const bool declaration = function->isDeclaration();
+    output << "\n" << (declaration ? "declare " : "define ")
            << (function->linkage() == Linkage::Internal ? "internal " : "")
            << (function->returnZeroExtend() ? "zeroext " : "") << typeText(function->returnType()) << " @" << quote(function->name()) << "(";
+    if (declaration) {
+      for (std::size_t i = 0; i < function->arguments().size(); ++i) {
+        if (i) output << ", ";
+        output << typeText(function->argument(i).type()) << (function->argument(i).zeroExtend() ? " zeroext" : "");
+      }
+      output << ")\n";
+      continue;
+    }
+    FunctionPrinter printer(output, *function);
     for (std::size_t i = 0; i < function->arguments().size(); ++i) {
       if (i) output << ", ";
       output << typeText(function->argument(i).type()) << (function->argument(i).zeroExtend() ? " zeroext" : "");
-      if (!function->isDeclaration()) {
-        FunctionPrinter names(output, *function); output << " " << names.reference(function->argument(i));
-      }
-    }
-    if (function->isDeclaration()) {
-      output << ")\n";
-      continue;
+      output << " " << printer.reference(function->argument(i));
     }
     output << ")";
     const auto attributes = function->attributes();
@@ -293,7 +301,6 @@ std::string print(const Module& module) {
     }
     if (attributes.no_recurse) output << " norecurse";
     output << " {\n";
-    FunctionPrinter printer(output, *function);
     for (const auto& block : function->blocks()) {
       output << printer.reference(*block).substr(1) << ":\n";
       for (const auto& instruction : block->instructions()) printer.instruction(*instruction);

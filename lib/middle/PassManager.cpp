@@ -12,10 +12,15 @@
 #include "nvc/middle/Utilities.h"
 
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 
 namespace nvc::middle {
 namespace {
+using Clock = std::chrono::steady_clock;
+double elapsedMilliseconds(Clock::time_point start, Clock::time_point end) {
+  return std::chrono::duration<double, std::milli>(end - start).count();
+}
 void requireVerified(const ir::Module& module, const std::string& phase) {
   const auto diagnostics = ir::verify(module);
   if (!diagnostics.empty())
@@ -50,18 +55,29 @@ void PassManager::add(std::string_view name) {
   }
   pipeline_.emplace_back(name);
 }
-PipelineResult PassManager::run(ir::Module& module) const {
-  requireVerified(module, "invalid pipeline input");
+PipelineResult PassManager::run(ir::Module& module) const { return execute(module, false); }
+PipelineResult PassManager::runTimed(ir::Module& module) const { return execute(module, true); }
+PipelineResult PassManager::execute(ir::Module& module, bool timed) const {
+  const bool verify_input = verify_each_pass_;
+  const auto input_start = timed ? Clock::now() : Clock::time_point{};
+  if (verify_input) requireVerified(module, "invalid pipeline input");
+  const auto input_end = timed ? Clock::now() : Clock::time_point{};
   if (std::find(pipeline_.begin(), pipeline_.end(), "internalize") != pipeline_.end() && !exports_)
     throw std::invalid_argument("internalize requires an explicit complete export list");
   FunctionAnalysisManager analyses(module);
   ModuleAnalysisManager module_analyses(module);
   PipelineResult result;
+  if (timed) result.input_verification_milliseconds = elapsedMilliseconds(input_start, input_end);
   for (const auto& name : pipeline_) {
     PassExecution execution;
     execution.name = name;
+    const auto pass_start = timed ? Clock::now() : Clock::time_point{};
+    bool verified_by_pass = false;
+    result.output_verified = false;
     if (name == "verify") {
       requireVerified(module, "verify");
+      verified_by_pass = true;
+      result.output_verified = true;
     } else if (name == "instnamer") {
       execution.rewritten_instructions = nameInstructions(module); execution.changed = execution.rewritten_instructions != 0;
     } else if (name == "strip-dead-debug-info") {
@@ -180,7 +196,15 @@ PipelineResult PassManager::run(ir::Module& module) const {
     } else {
       throw std::logic_error("registered pass has no runner: " + name);
     }
-    requireVerified(module, "invalid output after " + name);
+    const auto pass_end = timed ? Clock::now() : Clock::time_point{};
+    if (!verified_by_pass && verify_each_pass_)
+      requireVerified(module, "invalid output after " + name);
+    if (verify_each_pass_) result.output_verified = true;
+    const auto verify_end = timed ? Clock::now() : Clock::time_point{};
+    if (timed) {
+      execution.milliseconds = elapsedMilliseconds(pass_start, pass_end);
+      execution.verification_milliseconds = elapsedMilliseconds(pass_end, verify_end);
+    }
     result.changed |= execution.changed;
     result.executions.push_back(std::move(execution));
   }

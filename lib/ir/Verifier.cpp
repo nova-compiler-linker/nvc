@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace nvc::ir {
 namespace {
@@ -22,8 +24,12 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
   }
 
   const auto count = blocks.size();
-  std::map<const BasicBlock*, std::size_t> indices;
-  std::map<const Instruction*, std::size_t> positions;
+  std::unordered_map<const BasicBlock*, std::size_t> indices;
+  std::unordered_map<const Instruction*, std::size_t> positions;
+  indices.reserve(count);
+  std::size_t position_count = 0;
+  for (const auto& block : blocks) position_count += block->instructions().size();
+  positions.reserve(position_count);
   std::vector<std::vector<std::size_t>> predecessors(count), successors(count);
   for (std::size_t b = 0; b < count; ++b) {
     indices[blocks[b].get()] = b;
@@ -268,27 +274,86 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
     reachable[block] = true;
     for (const auto next : successors[block]) work.push_back(next);
   }
-  std::vector<std::vector<bool>> dominates(count, std::vector<bool>(count, true));
-  dominates[0].assign(count, false);
-  dominates[0][0] = true;
+  constexpr std::size_t invalid = static_cast<std::size_t>(-1);
+  std::vector<std::size_t> rpo;
+  rpo.reserve(count);
+  {
+    std::vector<bool> visited(count, false);
+    std::vector<std::pair<std::size_t, std::size_t>> stack{{0, 0}};
+    visited[0] = true;
+    while (!stack.empty()) {
+      auto& [block, next] = stack.back();
+      if (next < successors[block].size()) {
+        const auto successor = successors[block][next++];
+        if (!visited[successor]) {
+          visited[successor] = true;
+          stack.push_back({successor, 0});
+        }
+      } else {
+        rpo.push_back(block);
+        stack.pop_back();
+      }
+    }
+    std::reverse(rpo.begin(), rpo.end());
+  }
+  std::vector<std::size_t> rpo_number(count, invalid);
+  for (std::size_t i = 0; i < rpo.size(); ++i) rpo_number[rpo[i]] = i;
+  std::vector<std::size_t> idom(count, invalid);
+  idom[0] = 0;
+  auto intersect = [&](std::size_t a, std::size_t b) {
+    while (a != b) {
+      while (rpo_number[a] > rpo_number[b]) {
+        if (idom[a] == invalid) return b;
+        a = idom[a];
+      }
+      while (rpo_number[b] > rpo_number[a]) {
+        if (idom[b] == invalid) return a;
+        b = idom[b];
+      }
+    }
+    return a;
+  };
   bool changed = true;
   while (changed) {
     changed = false;
-    for (std::size_t b = 1; b < count; ++b) {
-      if (!reachable[b]) continue;
-      std::vector<bool> next(count, true);
+    for (std::size_t i = 1; i < rpo.size(); ++i) {
+      const auto b = rpo[i];
+      std::size_t next = invalid;
       for (const auto predecessor : predecessors[b]) {
-        if (!reachable[predecessor]) continue;
-        for (std::size_t d = 0; d < count; ++d)
-          next[d] = next[d] && dominates[predecessor][d];
+        if (!reachable[predecessor] || idom[predecessor] == invalid) continue;
+        next = next == invalid ? predecessor : intersect(predecessor, next);
       }
-      next[b] = true;
-      if (next != dominates[b]) {
-        dominates[b] = std::move(next);
+      if (next != invalid && idom[b] != next) {
+        idom[b] = next;
         changed = true;
       }
     }
   }
+  std::vector<std::size_t> preorder(count, 0), postorder(count, 0);
+  {
+    std::vector<std::vector<std::size_t>> children(count);
+    for (std::size_t b = 1; b < count; ++b)
+      if (reachable[b] && idom[b] != invalid) children[idom[b]].push_back(b);
+    std::size_t clock = 0;
+    std::vector<std::pair<std::size_t, bool>> stack{{0, false}};
+    while (!stack.empty()) {
+      const auto [b, exiting] = stack.back();
+      stack.pop_back();
+      if (exiting) {
+        postorder[b] = ++clock;
+      } else {
+        preorder[b] = ++clock;
+        stack.push_back({b, true});
+        for (auto child = children[b].rbegin(); child != children[b].rend(); ++child)
+          stack.push_back({*child, false});
+      }
+    }
+  }
+  auto dominates = [&](std::size_t definition, std::size_t use) {
+    if (!reachable[use]) return true;
+    if (!reachable[definition] || idom[definition] == invalid) return false;
+    return preorder[definition] <= preorder[use] && postorder[use] <= postorder[definition];
+  };
 
   for (std::size_t b = 0; b < count; ++b) {
     const auto& block = *blocks[b];
@@ -301,7 +366,7 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
         auto position = positions.find(definition);
         auto owner = indices.find(&definition->block());
         if (position == positions.end() || owner == indices.end()) return; // Reported above.
-        if (!dominates[use_block][owner->second] ||
+        if (!dominates(owner->second, use_block) ||
             (owner->second == use_block && position->second >= use_position))
           error(Code::NotDominated, "instruction definition does not dominate this use");
       };
@@ -310,8 +375,8 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
           checkDefinition(instruction.operand(o), b, i);
         continue;
       }
-      std::multiset<std::size_t> expected(predecessors[b].begin(), predecessors[b].end()), incoming;
-      std::map<std::size_t, const Value*> edge_values;
+      std::unordered_multiset<std::size_t> expected(predecessors[b].begin(), predecessors[b].end()), incoming;
+      std::unordered_map<std::size_t, const Value*> edge_values;
       for (std::size_t o = 0; o + 1 < instruction.operandCount(); o += 2) {
         const auto& value = instruction.operand(o);
         const auto& predecessor = instruction.operand(o + 1);
@@ -336,22 +401,30 @@ void verifyFunction(const Function& function, Diagnostics& diagnostics) {
 
 std::vector<VerificationDiagnostic> verify(const Module& module) {
   Diagnostics diagnostics;
-  std::set<const Value*> values;
-  std::set<const Instruction*> instructions;
-  for (const auto& global : module.globals()) values.insert(global.get());
+  std::unordered_set<const Instruction*> instructions;
+  // Context constants are shared and are not owned by any module container;
+  // they are the only operand values that need an extra reverse-edge visit.
+  std::unordered_set<const Value*> external_values;
+  std::vector<const Use*> operand_uses;
+  std::vector<const Use*> reverse_uses;
+  std::size_t instruction_count = 0;
+  for (const auto& function : module.functions())
+    for (const auto& block : function->blocks()) instruction_count += block->instructions().size();
+  instructions.reserve(instruction_count);
+  operand_uses.reserve(instruction_count * 2);
+  reverse_uses.reserve(instruction_count * 2);
   for (const auto& function : module.functions()) {
-    values.insert(function.get());
-    for (const auto& argument : function->arguments()) values.insert(argument.get());
     for (const auto& block : function->blocks()) {
-      values.insert(block.get());
       for (const auto& instruction : block->instructions()) {
-        values.insert(instruction.get());
         instructions.insert(instruction.get());
         for (std::size_t o = 0; o < instruction->operandCount(); ++o) {
           const auto& use = instruction->operandUse(o);
-          values.insert(use.value());
-          if (&use.user() != instruction.get() ||
-              std::count(use.value()->uses().begin(), use.value()->uses().end(), &use) != 1)
+          const auto kind = use.value()->kind();
+          if (kind == ValueKind::ConstantInt || kind == ValueKind::ConstantFloat ||
+              kind == ValueKind::NullPointer || kind == ValueKind::DataConstant)
+            external_values.insert(use.value());
+          operand_uses.push_back(&use);
+          if (&use.user() != instruction.get())
             diagnostics.push_back({Code::UseDefMismatch, "operand has an inconsistent reverse use edge",
                                    function.get(), block.get(), instruction.get()});
         }
@@ -359,7 +432,7 @@ std::vector<VerificationDiagnostic> verify(const Module& module) {
     }
     verifyFunction(*function, diagnostics);
   }
-  for (const auto* value : values) {
+  auto checkValue = [&](const Value* value) {
     for (const auto* use : value->uses()) {
       const auto& user = use->user();
       if (instructions.count(&user) == 0) {
@@ -368,13 +441,21 @@ std::vector<VerificationDiagnostic> verify(const Module& module) {
           diagnostics.push_back({Code::ForeignValue, "module-local value has a user in another module"});
         continue;
       }
-      std::size_t matches = 0;
-      for (std::size_t o = 0; o < user.operandCount(); ++o)
-        if (&user.operandUse(o) == use && &user.operand(o) == value) ++matches;
-      if (matches != 1)
-        diagnostics.push_back({Code::UseDefMismatch, "reverse use edge is not an operand of its user"});
+      reverse_uses.push_back(use);
     }
+  };
+  for (const auto& global : module.globals()) checkValue(global.get());
+  for (const auto& function : module.functions()) {
+    checkValue(function.get());
+    for (const auto& argument : function->arguments()) checkValue(argument.get());
+    for (const auto& block : function->blocks()) checkValue(block.get());
   }
+  for (const auto* instruction : instructions) checkValue(instruction);
+  for (const auto* value : external_values) checkValue(value);
+  std::sort(operand_uses.begin(), operand_uses.end());
+  std::sort(reverse_uses.begin(), reverse_uses.end());
+  if (operand_uses != reverse_uses)
+    diagnostics.push_back({Code::UseDefMismatch, "operand/reverse use edges are inconsistent"});
   return diagnostics;
 }
 

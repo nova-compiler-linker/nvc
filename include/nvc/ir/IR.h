@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -414,6 +415,8 @@ private:
   std::vector<std::unique_ptr<Function>> functions_;
   std::vector<std::unique_ptr<GlobalVariable>> globals_;
   std::vector<std::unique_ptr<DataConstant>> data_;
+  // Cross-kind symbol table: function, global and data names share one namespace.
+  std::unordered_set<std::string> symbols_;
   std::uint64_t revision_ = 0;
   DebugId next_debug_id_ = 1;
   std::vector<DebugRecord> debug_records_;

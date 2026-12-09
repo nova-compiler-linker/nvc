@@ -35,7 +35,9 @@ private:
   std::vector<const ir::BasicBlock*> blocks_;
   std::map<const ir::BasicBlock*, std::size_t> indices_;
   std::vector<bool> reachable_;
-  std::vector<std::vector<bool>> dominators_;
+  // Dominator-tree preorder/postorder intervals: definition dominates use iff
+  // [pre(use), post(use)] is contained in [pre(def), post(def)].
+  std::vector<std::size_t> preorder_, postorder_;
   std::vector<const ir::BasicBlock*> immediate_;
   std::vector<std::vector<const ir::BasicBlock*>> predecessors_, successors_, children_, frontiers_;
 };

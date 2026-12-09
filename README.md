@@ -114,6 +114,8 @@ macOS 可先安装 `llvm@18`，将上述路径替换为 `$(brew --prefix llvm@18
 
 [完整复现方式](docs/benchmarks/end-to-end.md) · [LLVM 18 端到端实测](docs/benchmarks/end-to-end-results.md) · [组件基准](docs/benchmarks/README.md)
 
+与 Clang/GCC 的同算法编译与运行速度对比见 [编译器对比基准](docs/benchmarks/compiler-comparison.md)；优化实施与复测结果见 [编译性能优化报告](docs/benchmarks/compiler-optimization.md)。
+
 ## 文档与代码导航
 
 | 位置 | 内容 |

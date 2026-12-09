@@ -58,23 +58,61 @@ DominatorTree::DominatorTree(Function& function)
     for (const auto* next : successors_[b]) work.push_back(indices_.at(next));
   }
 
-  dominators_.assign(count, std::vector<bool>(count, true));
-  dominators_[0].assign(count, false);
-  dominators_[0][0] = true;
+  // Reverse postorder of the reachable CFG. Entry has RPO number 0.
+  std::vector<std::size_t> rpo;
+  rpo.reserve(count);
+  {
+    std::vector<bool> visited(count, false);
+    std::vector<std::pair<std::size_t, std::size_t>> stack{{0, 0}};
+    visited[0] = true;
+    while (!stack.empty()) {
+      auto& [b, next] = stack.back();
+      if (next < successors_[b].size()) {
+        const auto successor = indices_.at(successors_[b][next++]);
+        if (!visited[successor]) {
+          visited[successor] = true;
+          stack.push_back({successor, 0});
+        }
+      } else {
+        rpo.push_back(b);
+        stack.pop_back();
+      }
+    }
+    std::reverse(rpo.begin(), rpo.end());
+  }
+  constexpr std::size_t invalid = static_cast<std::size_t>(-1);
+  std::vector<std::size_t> rpo_number(count, invalid);
+  for (std::size_t i = 0; i < rpo.size(); ++i) rpo_number[rpo[i]] = i;
+
+  // Cooper-Harvey-Kennedy iterative immediate dominators.
+  std::vector<std::size_t> idom(count, invalid);
+  idom[0] = 0;
+  auto intersect = [&](std::size_t a, std::size_t b) {
+    while (a != b) {
+      while (rpo_number[a] > rpo_number[b]) {
+        if (idom[a] == invalid) return b;
+        a = idom[a];
+      }
+      while (rpo_number[b] > rpo_number[a]) {
+        if (idom[b] == invalid) return a;
+        b = idom[b];
+      }
+    }
+    return a;
+  };
   bool changed = true;
   while (changed) {
     changed = false;
-    for (std::size_t b = 1; b < count; ++b) {
-      if (!reachable_[b]) continue;
-      std::vector<bool> next(count, true);
+    for (std::size_t i = 1; i < rpo.size(); ++i) {
+      const auto b = rpo[i];
+      std::size_t next = invalid;
       for (const auto* predecessor : predecessors_[b]) {
         const auto p = indices_.at(predecessor);
-        if (!reachable_[p]) continue;
-        for (std::size_t d = 0; d < count; ++d) next[d] = next[d] && dominators_[p][d];
+        if (!reachable_[p] || idom[p] == invalid) continue;
+        next = next == invalid ? p : intersect(p, next);
       }
-      next[b] = true;
-      if (next != dominators_[b]) {
-        dominators_[b] = std::move(next);
+      if (next != invalid && idom[b] != next) {
+        idom[b] = next;
         changed = true;
       }
     }
@@ -82,18 +120,31 @@ DominatorTree::DominatorTree(Function& function)
 
   for (std::size_t b = 1; b < count; ++b) {
     if (!reachable_[b]) continue;
-    std::size_t best_depth = 0;
-    for (std::size_t d = 0; d < count; ++d) {
-      if (d == b || !reachable_[d] || !dominators_[b][d]) continue;
-      const auto depth = static_cast<std::size_t>(
-          std::count(dominators_[d].begin(), dominators_[d].end(), true));
-      if (depth > best_depth) {
-        best_depth = depth;
-        immediate_[b] = blocks_[d];
+    if (idom[b] == invalid)
+      throw std::logic_error("reachable block has no immediate dominator");
+    immediate_[b] = blocks_[idom[b]];
+    children_[idom[b]].push_back(blocks_[b]);
+  }
+
+  // Euler-tour intervals over the dominator tree give O(1) dominance queries.
+  preorder_.assign(count, 0);
+  postorder_.assign(count, 0);
+  {
+    std::size_t clock = 0;
+    std::vector<std::pair<std::size_t, bool>> stack{{0, false}};
+    while (!stack.empty()) {
+      const auto [b, exiting] = stack.back();
+      stack.pop_back();
+      if (exiting) {
+        postorder_[b] = ++clock;
+      } else {
+        preorder_[b] = ++clock;
+        stack.push_back({b, true});
+        const auto& children = children_[b];
+        for (auto child = children.rbegin(); child != children.rend(); ++child)
+          stack.push_back({indices_.at(*child), false});
       }
     }
-    if (!immediate_[b]) throw std::logic_error("reachable block has no immediate dominator");
-    children_[indices_.at(immediate_[b])].push_back(blocks_[b]);
   }
 
   std::vector<std::set<std::size_t>> frontier_indices(count);
@@ -103,12 +154,12 @@ DominatorTree::DominatorTree(Function& function)
     for (const auto* predecessor : predecessors_[b])
       if (reachable_[indices_.at(predecessor)]) unique_predecessors.insert(indices_.at(predecessor));
     if (unique_predecessors.size() < 2) continue;
+    const auto stop = idom[b];
     for (const auto p : unique_predecessors) {
-      const BasicBlock* runner = blocks_[p];
-      while (runner && runner != immediate_[b]) {
-        const auto r = indices_.at(runner);
-        frontier_indices[r].insert(b);
-        runner = immediate_[r];
+      auto runner = p;
+      while (runner != stop && runner != invalid) {
+        frontier_indices[runner].insert(b);
+        runner = idom[runner];
       }
     }
   }
@@ -127,7 +178,9 @@ bool DominatorTree::reachable(const BasicBlock& block) const { return reachable_
 bool DominatorTree::dominates(const BasicBlock& definition, const BasicBlock& use) const {
   const auto d = indexOf(definition), u = indexOf(use);
   // Unreachable uses are vacuously dominated, matching the verifier convention.
-  return !reachable_[u] || (reachable_[d] && dominators_[u][d]);
+  if (!reachable_[u]) return true;
+  if (!reachable_[d]) return false;
+  return preorder_[d] <= preorder_[u] && postorder_[u] <= postorder_[d];
 }
 const BasicBlock* DominatorTree::immediateDominator(const BasicBlock& block) const {
   return immediate_[indexOf(block)];

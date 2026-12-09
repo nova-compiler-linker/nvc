@@ -434,18 +434,18 @@ Function& Module::addFunction(std::string name, const Type& result,
                              Linkage linkage) {
   require(!declaration || linkage == Linkage::External, "internal function requires a definition");
   require(!name.empty(), "function name must not be empty");
-  require(std::none_of(globals_.begin(), globals_.end(), [&](const auto& global) { return global->name() == name; }),
-          "function collides with global symbol");
-  require(std::none_of(functions_.begin(), functions_.end(),
-                       [&](const auto& item) { return item->name() == name; }),
-          "duplicate function symbol");
-  for (const auto& value : data_) require(value->name() != name, "function collides with data symbol");
   sameContext(result, context_);
   require(result.isVoid() || result.isValueType(), "invalid function result type");
   for (auto* type : parameters) {
     require(type != nullptr, "null parameter type");
     sameContext(*type, context_);
     require(type->isValueType(), "invalid function parameter type");
+  }
+  if (!symbols_.insert(name).second) {
+    for (const auto& global : globals_) require(global->name() != name, "function collides with global symbol");
+    for (const auto& item : functions_) require(item->name() != name, "duplicate function symbol");
+    for (const auto& value : data_) require(value->name() != name, "function collides with data symbol");
+    require(false, "duplicate symbol");
   }
   functions_.push_back(std::unique_ptr<Function>(
       new Function(*this, std::move(name), result, parameters, declaration, linkage)));
@@ -456,11 +456,13 @@ GlobalVariable& Module::addGlobal(std::string name, const Type& type, std::uint6
                                  bool constant, Linkage linkage, bool unnamed_address) {
   require(!name.empty() && type.isInteger(), "initial global subset requires a name and integer type");
   sameContext(type, context_);
-  require(std::none_of(functions_.begin(), functions_.end(), [&](const auto& item) { return item->name() == name; }) &&
-          std::none_of(globals_.begin(), globals_.end(), [&](const auto& item) { return item->name() == name; }),
-          "duplicate global symbol");
-  for (const auto& value : data_) require(value->name() != name, "global collides with data symbol");
   const auto normalized = context_.integer(type, bits).bits();
+  if (!symbols_.insert(name).second) {
+    for (const auto& item : functions_) require(item->name() != name, "duplicate global symbol");
+    for (const auto& item : globals_) require(item->name() != name, "duplicate global symbol");
+    for (const auto& value : data_) require(value->name() != name, "global collides with data symbol");
+    require(false, "duplicate symbol");
+  }
   globals_.push_back(std::unique_ptr<GlobalVariable>(new GlobalVariable(
       *this, std::move(name), type, normalized, constant, linkage, unnamed_address)));
   ++revision_; return *globals_.back();
@@ -488,9 +490,12 @@ GlobalVariable& Module::addPointerPairGlobal(std::string name, const Type& type,
 }
 GlobalVariable& Module::addExternalGlobal(std::string name, const Type& type, bool constant) {
   require(!name.empty() && type.isValueType(), "invalid external global type/name"); sameContext(type, context_);
-  for (const auto& value : globals_) require(value->name() != name, "duplicate global symbol");
-  for (const auto& value : data_) require(value->name() != name, "duplicate data symbol");
-  for (const auto& value : functions_) require(value->name() != name, "duplicate function symbol");
+  if (!symbols_.insert(name).second) {
+    for (const auto& value : globals_) require(value->name() != name, "duplicate global symbol");
+    for (const auto& value : data_) require(value->name() != name, "duplicate data symbol");
+    for (const auto& value : functions_) require(value->name() != name, "duplicate function symbol");
+    require(false, "duplicate symbol");
+  }
   auto value = std::unique_ptr<GlobalVariable>(new GlobalVariable(*this, std::move(name), type, 0, constant, Linkage::External, false));
   value->has_initializer_ = false; globals_.push_back(std::move(value)); ++revision_; return *globals_.back();
 }
@@ -501,6 +506,7 @@ void Module::eraseGlobals(const std::vector<GlobalVariable*>& globals) {
     require(global && &global->module() == this && global->uses().empty(), "cannot erase a foreign or used global");
   globals_.erase(std::remove_if(globals_.begin(), globals_.end(),
                                [&](const auto& item) { return removed.count(item.get()) != 0; }), globals_.end());
+  for (const auto* global : globals) symbols_.erase(global->name());
   if (!globals.empty()) ++revision_;
 }
 const DebugRecord& Module::debugRecord(DebugId id) const {
@@ -554,14 +560,18 @@ void Module::eraseFunctions(const std::vector<Function*>& functions) {
   functions_.erase(std::remove_if(functions_.begin(), functions_.end(),
                                 [&](const auto& item) { return removed.count(item.get()) != 0; }),
                    functions_.end());
+  for (const auto* function : functions) symbols_.erase(function->name());
   if (!functions.empty()) ++revision_;
 }
 
 DataConstant& Module::addData(std::string name, std::string bytes) {
   require(!name.empty(), "data symbol must not be empty");
-  for (const auto& value : data_) require(value->name() != name, "duplicate data symbol");
-  for (const auto& value : globals_) require(value->name() != name, "duplicate global symbol");
-  for (const auto& value : functions_) require(value->name() != name, "duplicate function symbol");
+  if (!symbols_.insert(name).second) {
+    for (const auto& value : data_) require(value->name() != name, "duplicate data symbol");
+    for (const auto& value : globals_) require(value->name() != name, "duplicate global symbol");
+    for (const auto& value : functions_) require(value->name() != name, "duplicate function symbol");
+    require(false, "duplicate symbol");
+  }
   auto value = std::unique_ptr<DataConstant>(new DataConstant(*this, std::move(name), std::move(bytes), context_.pointerType()));
   data_.push_back(std::move(value)); ++revision_; return *data_.back();
 }

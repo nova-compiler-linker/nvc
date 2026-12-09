@@ -46,18 +46,21 @@ double median(std::vector<double> samples) {std::sort(samples.begin(),samples.en
 }
 int main(int argc,char**argv) {
   try {
-    std::string name="range_sum",directory,source;unsigned size=32,iterations=7,warmup=2;
+    std::string name="range_sum",directory,source;unsigned size=32,iterations=7,warmup=2;bool verify_each=false;
     for(int i=1;i<argc;++i) {
-      std::string option=argv[i];if(i+1==argc)throw std::invalid_argument("missing option value");std::string value=argv[++i];
-      if(option=="--source")source=value;else if(option=="--case")name=value;else if(option=="--size")size=std::stoul(value);else if(option=="--iterations")iterations=std::stoul(value);else if(option=="--warmup")warmup=std::stoul(value);else if(option=="--output")directory=value;else throw std::invalid_argument("unknown option");
+      std::string option=argv[i];if(i+1==argc&&option!="--verify-each")throw std::invalid_argument("missing option value");std::string value=i+1<argc?argv[i+1]:"";
+      if(option=="--source")source=value;else if(option=="--case")name=value;else if(option=="--size")size=std::stoul(value);else if(option=="--iterations")iterations=std::stoul(value);else if(option=="--warmup")warmup=std::stoul(value);else if(option=="--output")directory=value;else if(option=="--verify-each"){verify_each=true;continue;}else throw std::invalid_argument("unknown option");
+      ++i;
     }
-    if(!size||size>96||!iterations||iterations>1000||warmup>100)throw std::invalid_argument("size=1..96, iterations=1..1000, warmup=0..100 required");
-    auto fixture=source.empty()?kernel(name,size):Fixture{};std::vector<double> frontend,lowering,optimization,serialization;
+    if(!size||size>(source.empty()?96u:1000000u)||!iterations||iterations>1000||warmup>100)throw std::invalid_argument("size=1..96 for typed AST, size=1..1000000 for source; iterations=1..1000, warmup=0..100 required");
+    auto fixture=source.empty()?kernel(name,size):Fixture{};fixture.options.verify_lowering_output=false;std::vector<double> frontend,lowering,optimization,serialization,manifest_times,input_verify;
 #ifndef NVC_HAVE_FRONTEND
     if(!source.empty())throw std::invalid_argument("source benchmarks require NVC_BUILD_FRONTEND=ON");
 #endif
     const std::vector<std::string> passes={"mem2reg","instcombine","simplifycfg","sccp","gvn","dce","verify"};
+    std::vector<std::vector<double>> pass_ms(passes.size()),pass_verify_ms(passes.size());
     std::string before,after,manifest;std::size_t instructions=0;
+    std::vector<nvc::middle::PassExecution> last_executions;
     for(unsigned i=0;i<warmup+iterations;++i) {
       auto start=Clock::now();auto frontend_end=start;
       const ast::TranslationUnit* input=&fixture.unit;
@@ -84,11 +87,23 @@ int main(int argc,char**argv) {
       if(!result)throw std::runtime_error(result.error().diagnostics[0].message);
       auto b=Clock::now();
       if(i==warmup) {auto text=emitBackendIR(*result.value().module);if(!text)throw std::runtime_error("invalid baseline IR");before=std::move(text.value());}
-      nvc::middle::PassManager manager;for(const auto& pass:passes)manager.add(pass);
-      auto c=Clock::now();manager.run(*result.value().module);auto d=Clock::now();
+      nvc::middle::PassManager manager;for(const auto& pass:passes)manager.add(pass);manager.setVerifyEachPass(verify_each);
+      auto c=Clock::now();auto profile=manager.runTimed(*result.value().module);auto d=Clock::now();
       auto text=emitBackendIR(*result.value().module);if(!text)throw std::runtime_error("invalid optimized IR");auto e=Clock::now();
-      if(i>=warmup){frontend.push_back(source.empty()?0.0:us(start,frontend_end));lowering.push_back(us(a,b));optimization.push_back(us(c,d));serialization.push_back(us(d,e));}
-      after=std::move(text.value());manifest=emitBackendManifest(result.value());instructions=0;
+      auto manifest_start=Clock::now();manifest=emitBackendManifest(result.value(),&text.value());auto manifest_end=Clock::now();
+      if(profile.executions.size()!=passes.size())throw std::logic_error("pass profile size mismatch");
+      last_executions=profile.executions;
+      if(i>=warmup){
+        frontend.push_back(source.empty()?0.0:us(start,frontend_end));lowering.push_back(us(a,b));
+        optimization.push_back(us(c,d));serialization.push_back(us(d,e));
+        manifest_times.push_back(us(manifest_start,manifest_end));
+        input_verify.push_back(profile.input_verification_milliseconds*1000.0);
+        for(std::size_t k=0;k<passes.size();++k){
+          pass_ms[k].push_back(profile.executions[k].milliseconds*1000.0);
+          pass_verify_ms[k].push_back(profile.executions[k].verification_milliseconds*1000.0);
+        }
+      }
+      after=std::move(text.value());instructions=0;
       for(const auto& fn:result.value().module->functions())for(const auto& block:fn->blocks())instructions+=block->instructions().size();
     }
     if(!directory.empty()) {std::filesystem::create_directories(directory);std::ofstream(directory+"/"+name+".before.ll")<<before;std::ofstream(directory+"/"+name+".ll")<<after;std::ofstream(directory+"/"+name+".json")<<manifest;}
@@ -98,10 +113,25 @@ int main(int argc,char**argv) {
 #else
     <<"Debug"
 #endif
-    <<"\",\"frontend_median_us\":"<<median(frontend)<<",\"lowering_median_us\":"<<median(lowering)<<",\"optimization_median_us\":"<<median(optimization)<<",\"serialization_median_us\":"<<median(serialization)<<",\"ir_bytes_before\":"<<before.size()<<",\"ir_bytes_after\":"<<after.size()<<",\"instructions_after\":"<<instructions<<",\"passes\":[";
-    for(std::size_t i=0;i<passes.size();++i){if(i)std::cout<<',';std::cout<<'"'<<passes[i]<<'"';}std::cout<<"],\"samples_us\":{\"frontend\":[";
+    <<"\",\"frontend_median_us\":"<<median(frontend)<<",\"lowering_median_us\":"<<median(lowering)<<",\"optimization_median_us\":"<<median(optimization)<<",\"serialization_median_us\":"<<median(serialization)
+    <<",\"manifest_median_us\":"<<median(manifest_times)<<",\"input_verify_median_us\":"<<median(input_verify)
+    <<",\"ir_bytes_before\":"<<before.size()<<",\"ir_bytes_after\":"<<after.size()<<",\"instructions_after\":"<<instructions<<",\"passes\":[";
+    for(std::size_t i=0;i<passes.size();++i){if(i)std::cout<<',';std::cout<<'\"'<<passes[i]<<'\"';}std::cout<<"],\"pass_profile\":[";
+    for(std::size_t i=0;i<passes.size();++i){
+      if(i)std::cout<<',';
+      const auto& execution=last_executions[i];
+      std::cout<<"{\"name\":\""<<passes[i]<<"\",\"pass_median_us\":"<<median(pass_ms[i])<<",\"verify_median_us\":"<<median(pass_verify_ms[i])
+        <<",\"changed\":"<<(execution.changed?1:0)
+        <<",\"promoted_allocas\":"<<execution.promoted_allocas
+        <<",\"inserted_phis\":"<<execution.inserted_phis
+        <<",\"removed_instructions\":"<<execution.removed_instructions
+        <<",\"rewritten_instructions\":"<<execution.rewritten_instructions
+        <<",\"changed_loops\":"<<execution.changed_loops<<"}";
+    }
+    std::cout<<"],\"samples_us\":{\"frontend\":[";
     for(std::size_t i=0;i<frontend.size();++i){if(i)std::cout<<',';std::cout<<frontend[i];}std::cout<<"],\"lowering\":[";
     auto samples=[](const std::vector<double>& values){for(std::size_t i=0;i<values.size();++i){if(i)std::cout<<',';std::cout<<values[i];}};
-    samples(lowering);std::cout<<"],\"optimization\":[";samples(optimization);std::cout<<"],\"serialization\":[";samples(serialization);std::cout<<"]}}\n";
+    samples(lowering);std::cout<<"],\"optimization\":[";samples(optimization);std::cout<<"],\"serialization\":[";samples(serialization);
+    std::cout<<"],\"manifest\":[";samples(manifest_times);std::cout<<"]}}\n";
   } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

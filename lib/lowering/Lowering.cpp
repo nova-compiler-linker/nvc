@@ -21,6 +21,19 @@ template<class... Ts> struct Visit : Ts... { using Ts::operator()...; };
 template<class... Ts> Visit(Ts...) -> Visit<Ts...>;
 struct Rejected { diagnostics::Diagnostic diagnostic; };
 
+// True for addresses that point into the current function's stack frame.  Such
+// addresses are not GC-managed and must not be registered as roots.  Alloca and
+// its pointer-offset derivatives are the only stack address producers in this
+// IR subset.
+bool stackAddress(const Value& value) {
+  if (value.kind() != ValueKind::Instruction) return false;
+  const auto& instruction = static_cast<const Instruction&>(value);
+  if (instruction.opcode() == Opcode::Alloca) return true;
+  if (instruction.opcode() == Opcode::GEP || instruction.opcode() == Opcode::PointerOffset)
+    return stackAddress(instruction.operand(0));
+  return false;
+}
+
 class Lowerer final {
 public:
   Lowerer(const ast::TranslationUnit& unit, const LoweringOptions& options)
@@ -46,6 +59,13 @@ private:
   std::map<std::uint32_t, Function*> functions_;
   std::map<std::uint32_t, const Type*> types_;
   std::map<std::uint32_t, Value*> slots_;
+  // Declarations whose address is the root of a borrow fact or a reference
+  // binding.  Only these slots need region registration; scalar slots that are
+  // never borrowed can stay in SSA and must not escape through region_bind.
+  std::set<std::uint32_t> borrowed_slots_;
+  std::map<std::string, GlobalVariable*> string_globals_;
+  std::map<std::string, Function*> runtime_symbols_;
+  std::uint32_t string_count_ = 0;
   std::map<std::uint32_t, Value*> globals_;
   std::map<std::uint32_t, Value*> evaluated_;
   std::set<const Value*> borrow_handles_;
@@ -153,6 +173,7 @@ private:
   Instruction& mark(Instruction& instruction);
   Instruction& slot(const Type& type) { return function_->blocks().front()->insertAlloca(type); }
   Value& stringLiteral(const std::string& bytes);
+  GlobalVariable& stringGlobal(const std::string& bytes);
   Value& stringPart(Value& string, unsigned index);
   Value& assembleString(Value& pointer, Value& length);
   Function& runtime(const std::string& symbol, const Type& result, const std::vector<const Type*>& parameters,
@@ -249,6 +270,15 @@ Value& Lowerer::stringLiteral(const std::string& bytes) {
   auto& data = module().addData(".nova.bytes." + std::to_string(data_count_++), bytes);
   return assembleString(data, integer(64, static_cast<std::int64_t>(bytes.size())));
 }
+GlobalVariable& Lowerer::stringGlobal(const std::string& bytes) {
+  auto found = string_globals_.find(bytes);
+  if (found != string_globals_.end()) return *found->second;
+  auto& data = module().addData(".nova.bytes." + std::to_string(data_count_++), bytes);
+  auto& global = module().addStringGlobal(".nova.str." + std::to_string(string_count_++),
+                                           stringType(), data, true, ir::Linkage::Internal);
+  string_globals_[bytes] = &global;
+  return global;
+}
 Value& Lowerer::stringPart(Value& string, unsigned index) {
   auto& temporary = slot(stringType()); builder().store(string, temporary);
   auto& address = builder().addressElement(temporary, stringType(), {index});
@@ -257,28 +287,39 @@ Value& Lowerer::stringPart(Value& string, unsigned index) {
 Function& Lowerer::runtime(const std::string& name, const Type& result, const std::vector<const Type*>& parameters,
                            const std::string& sig, const std::string& contract) {
   if (name.empty() || options_.runtime.version.empty()) fail("lowering_runtime_abi", "missing Runtime ABI binding: " + contract);
+  auto check = [&](Function& function) {
+    if (&function.returnType() != &result || function.arguments().size() != parameters.size()) fail("lowering_runtime_abi", "runtime symbol signature collision");
+    for (std::size_t i = 0; i < parameters.size(); ++i) if (&function.argument(i).type() != parameters[i]) fail("lowering_runtime_abi", "runtime symbol parameter collision");
+  };
+  const auto cached = runtime_symbols_.find(name);
+  if (cached != runtime_symbols_.end()) {
+    check(*cached->second);
+    return *cached->second;
+  }
   for (const auto& function : module().functions()) if (function->name() == name) {
-    if (&function->returnType() != &result || function->arguments().size() != parameters.size()) fail("lowering_runtime_abi", "runtime symbol signature collision");
-    for (std::size_t i = 0; i < parameters.size(); ++i) if (&function->argument(i).type() != parameters[i]) fail("lowering_runtime_abi", "runtime symbol parameter collision");
+    check(*function);
+    runtime_symbols_[name] = function.get();
     return *function;
   }
   auto& function = module().addFunction(name, result, parameters, true);
   if(result.isInteger()&&result.bits()<=8)function.setReturnZeroExtend(true);
-  (void)sig; output_.requirements.push_back({name, signature(function), contract}); return function;
+  (void)sig; output_.requirements.push_back({name, signature(function), contract});
+  runtime_symbols_[name] = &function;
+  return function;
 }
 void Lowerer::trap(const char* semantic_code, std::int32_t numeric_code) {
   const auto source = position(current_);
-  auto& file = stringLiteral(source.file);
-  auto& file_address = slot(stringType()); builder().store(file, file_address);
+  auto& file = stringGlobal(source.file);
   auto end = source;
   if (current_) end = sources_.resolve({files_[current_->span.file.value-1], current_->span.end});
-  auto& message = stringLiteral(std::string(semantic_code) + " at " + source.file + ":" + std::to_string(source.line) + ":" + std::to_string(source.column) +
+  auto& message = stringGlobal(std::string(semantic_code) + " at " + source.file + ":" + std::to_string(source.line) + ":" + std::to_string(source.column) +
     "-" + std::to_string(end.line) + ":" + std::to_string(end.column) + (function_ ? " in " + function_->name() : ""));
   auto& target = runtime(options_.runtime.trap_symbol, context().voidType(),
     {&context().intType(32), &context().pointerType(), &context().intType(32), &stringType()},
     "void(i32, ptr<const {ptr,i64}>, i32, {ptr,i64})",
     "flush stdout; diagnose semantic code and UTF-8 source location; terminate immediately without cleanup");
-  mark(builder().call(target, {&integer(32, numeric_code), &file_address, &integer(32, static_cast<std::int64_t>(source.line)), &message}));
+  auto& loaded = mark(builder().load(stringType(), message));
+  mark(builder().call(target, {&integer(32, numeric_code), &file, &integer(32, static_cast<std::int64_t>(source.line)), &loaded}));
   builder().unreachable();
 }
 void Lowerer::guard(Value& bad, const char* code, std::int32_t numeric_code) {
@@ -556,7 +597,9 @@ void Lowerer::local(ast::DeclId id) {
     slots_[id.value] = &address; return;
   }
   auto& address = slot(type(v.type)); slots_[id.value] = &address; initializeRootSlot(address, type(v.type));
-  if(!regions_.empty())(void)rt("region_bind",context().voidType(),{regions_.back(),&address});
+  const auto& slot_type = type(v.type);
+  if(!regions_.empty() && (slot_type.kind() == TypeKind::Pointer || slot_type.isAggregate() || borrowed_slots_.count(id.value)))
+    (void)rt("region_bind",context().voidType(),{regions_.back(),&address});
   if (v.initializer) {
     if (!sameType(v.type, expression(*v.initializer).info.type) || expression(*v.initializer).info.category != ast::Category::Value)
       fail("lowering_invalid_ast", "initializer requires explicit conversion to the local value type");
@@ -581,7 +624,9 @@ void Lowerer::lowerFunction(ast::DeclId id) {
       if (f.linkage == ast::Linkage::ImportedNative && builtin(v.type, ast::BuiltinKind::String))
         builder().store(builder().load(stringType(), function_->argument(i + (f.self_parameter ? 1 : 0))), address);
       else builder().store(function_->argument(i + (f.self_parameter ? 1 : 0)), address);
-      if(!regions_.empty())(void)rt("region_bind",context().voidType(),{regions_.back(),&address});
+      const auto& slot_type = type(v.type);
+      if(!regions_.empty() && (slot_type.kind() == TypeKind::Pointer || slot_type.isAggregate() || borrowed_slots_.count(pid.value)))
+        (void)rt("region_bind",context().voidType(),{regions_.back(),&address});
     }
   }
   ctor_preamble_ = false;
@@ -617,6 +662,19 @@ void Lowerer::lowerFunction(ast::DeclId id) {
 }
 LoweredModule Lowerer::run() {
   validate();
+  for (const auto& e : unit_.expressions) {
+    const auto* bind = std::get_if<ast::BindReferenceExpr>(&e.payload);
+    if (bind) {
+      const auto& place = expression(bind->place);
+      if (const auto* ref = std::get_if<ast::DeclRefExpr>(&place.payload))
+        borrowed_slots_.insert(ref->declaration.value);
+    }
+    // A borrow fact on an ordinary value/place read only describes potential
+    // provenance; a borrow cell is created only for Category::Borrow.
+    if (e.info.category != ast::Category::Borrow || !e.info.borrow) continue;
+    const auto& fact = lookup(unit_.borrows, *e.info.borrow, "borrow");
+    if (fact.root_declaration) borrowed_slots_.insert(fact.root_declaration->value);
+  }
   for (const auto& t : unit_.types) if (!std::holds_alternative<ast::BuiltinType>(t) || std::get<ast::BuiltinType>(t).kind == ast::BuiltinKind::String) managed_needed_ = true;
   for (const auto& e : unit_.expressions) if(e.info.category==ast::Category::Borrow||e.info.borrow)borrowing_needed_=true;
   for (const auto& d : unit_.declarations) if(const auto* v=std::get_if<ast::VariableDecl>(&d.payload);v&&v->binding!=ast::BindingMode::Value)borrowing_needed_=true;
@@ -667,8 +725,10 @@ LoweredModule Lowerer::run() {
   }
   if(options_.emit_entrypoint) entrypoint();
   current_ = nullptr;
-  const auto diagnostics = ir::verify(module());
-  if (!diagnostics.empty()) fail("lowering_invalid_ir", diagnostics.front().message);
+  if (options_.verify_lowering_output) {
+    const auto diagnostics = ir::verify(module());
+    if (!diagnostics.empty()) fail("lowering_invalid_ir", diagnostics.front().message);
+  }
   return std::move(output_);
 }
 
@@ -1388,26 +1448,28 @@ Result<LoweredModule> lower(const ast::TranslationUnit& unit, const LoweringOpti
     return Failure((DiagnosticBuilder(registry.get("lowering_invalid_ast")) << error.what()).build());
   }
 }
-Result<std::string> emitBackendIR(const ir::Module& module) {
+Result<std::string> emitBackendIR(const ir::Module& module, bool verify_first) {
   diagnostics::Registry registry;
   if (module.target().triple != "x86_64-unknown-linux-gnu")
     return Failure((DiagnosticBuilder(registry.get("lowering_target")) << "backend profile requires x86_64-unknown-linux-gnu").build());
   if (!module.target().data_layout.empty() && module.target().data_layout != backendDataLayout)
     return Failure((DiagnosticBuilder(registry.get("lowering_target")) << "data layout does not match the LLVM-18 x86-64 Linux profile").build());
-  const auto diagnostics = ir::verify(module);
-  if (!diagnostics.empty()) {
-    std::vector<diagnostics::Diagnostic> result;
-    for (const auto& d : diagnostics) {
-      diagnostics::Position position;
-      if (d.instruction && d.instruction->sourceLocation()) {
-        const auto& source = *d.instruction->sourceLocation(); position = {source.file, source.line, source.column, {}, false};
+  if (verify_first) {
+    const auto diagnostics = ir::verify(module);
+    if (!diagnostics.empty()) {
+      std::vector<diagnostics::Diagnostic> result;
+      for (const auto& d : diagnostics) {
+        diagnostics::Position position;
+        if (d.instruction && d.instruction->sourceLocation()) {
+          const auto& source = *d.instruction->sourceLocation(); position = {source.file, source.line, source.column, {}, false};
+        }
+        auto builder = DiagnosticBuilder(registry.get("lowering_invalid_ir"), position); builder << d.message;
+        if (d.function) builder.context({"function", d.function->name(), {}});
+        result.push_back(builder.build());
       }
-      auto builder = DiagnosticBuilder(registry.get("lowering_invalid_ir"), position); builder << d.message;
-      if (d.function) builder.context({"function", d.function->name(), {}});
-      result.push_back(builder.build());
+      return Failure(std::move(result));
     }
-    return Failure(std::move(result));
   }
-  return ir::print(module);
+  return ir::print(module, false);
 }
 } // namespace nvc::lowering

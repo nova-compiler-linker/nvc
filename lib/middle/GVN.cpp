@@ -9,8 +9,7 @@ std::size_t eliminateRedundantValues(Function& function, FunctionAnalysisManager
   if (function.isDeclaration()) return 0;
   const auto dominators = analyses.dominatorTree(function);
   using Table = std::map<std::vector<std::size_t>, Value*>;
-  struct Task { const BasicBlock* block; Table available; };
-  std::vector<Task> work{{function.blocks().front().get(), {}}};
+  Table available;
   std::map<const Value*, std::size_t> value_numbers;
   std::map<const Type*, std::size_t> type_numbers;
   auto value_number = [&](const Value& value) {
@@ -20,12 +19,27 @@ std::size_t eliminateRedundantValues(Function& function, FunctionAnalysisManager
     const auto inserted = type_numbers.emplace(type, type_numbers.size()); return inserted.first->second;
   };
   std::size_t removed = 0;
-  while (!work.empty()) {
-    auto task = std::move(work.back()); work.pop_back();
+  // Dominator-tree DFS with an undo log.  The earlier implementation copied
+  // the complete value table for every child, which is quadratic in a wide
+  // dominator tree.
+  struct Frame {
+    const BasicBlock* block;
+    bool exiting;
+    std::vector<std::vector<std::size_t>> inserted;
+  };
+  std::vector<Frame> stack{{function.blocks().front().get(), false, {}}};
+  while (!stack.empty()) {
+    Frame frame = std::move(stack.back());
+    stack.pop_back();
+    if (frame.exiting) {
+      for (const auto& key : frame.inserted) available.erase(key);
+      continue;
+    }
     struct MemoryValue { Value* address; const Type* type; Value* value; };
     std::vector<MemoryValue> memory;
     std::vector<Instruction*> instructions;
-    for (const auto& instruction : task.block->instructions()) instructions.push_back(instruction.get());
+    for (const auto& instruction : frame.block->instructions()) instructions.push_back(instruction.get());
+    std::vector<std::vector<std::size_t>> inserted;
     for (auto* instruction : instructions) {
       const auto opcode = instruction->opcode();
       if (instruction->isCall() || instruction->isVolatile()) { memory.clear(); continue; }
@@ -56,16 +70,21 @@ std::size_t eliminateRedundantValues(Function& function, FunctionAnalysisManager
         std::vector<std::size_t> key{static_cast<std::size_t>(opcode), type_number(&instruction->type()),
                                    type_number(instruction->memoryType()), static_cast<std::size_t>(instruction->predicate())};
         key.insert(key.end(), operands.begin(), operands.end());
-        auto found = task.available.find(key);
-        if (found != task.available.end()) replacement = found->second;
-        else task.available.emplace(std::move(key), instruction);
+        auto found = available.find(key);
+        if (found != available.end()) replacement = found->second;
+        else {
+          const auto emplaced = available.emplace(std::move(key), instruction);
+          if (emplaced.second) inserted.push_back(emplaced.first->first);
+        }
       }
       if (replacement) {
         instruction->replaceAllUsesWith(*replacement); instruction->block().erase(*instruction); ++removed;
       }
     }
-    const auto& children = dominators->children(*task.block);
-    for (auto child = children.rbegin(); child != children.rend(); ++child) work.push_back({*child, task.available});
+    stack.push_back({frame.block, true, std::move(inserted)});
+    const auto& children = dominators->children(*frame.block);
+    for (auto child = children.rbegin(); child != children.rend(); ++child)
+      stack.push_back({*child, false, {}});
   }
   analyses.invalidate(function, true);
   return removed + eliminateDeadCode(function);

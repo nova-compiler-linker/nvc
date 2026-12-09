@@ -72,17 +72,34 @@ std::size_t simplifyCFG(Function& function, FunctionAnalysisManager& analyses) {
     }
     const auto cfg = analyses.dominatorTree(function);
     bool merged = false;
+    // Collect all merge candidates from one CFG snapshot, then merge them in a
+    // single pass.  Rebuilding the dominator tree after every individual merge
+    // makes a long chain of mergeable blocks O(B^4); revalidate locally instead.
+    std::vector<std::pair<BasicBlock*, BasicBlock*>> candidates;
     for (const auto& block : function.blocks()) {
       if (block.get() == function.blocks().front().get() || cfg->predecessors(*block).size() != 1) continue;
       auto& predecessor = *const_cast<BasicBlock*>(cfg->predecessors(*block)[0]);
+      if (&predecessor == block.get()) continue;
+      const auto& terminator = *predecessor.instructions().back();
+      if (terminator.opcode() != Opcode::Br || &terminator.operand(0) != block.get()) continue;
+      candidates.push_back({block.get(), &predecessor});
+    }
+    std::set<BasicBlock*> erased;
+    for (const auto& candidate : candidates) {
+      auto& block = *candidate.first;
+      auto& predecessor = *candidate.second;
+      if (erased.count(&block) || erased.count(&predecessor)) continue;
+      // A previous merge may have replaced the predecessor's terminator or
+      // erased it; only the candidate's own local facts are trusted here.
+      if (predecessor.instructions().empty()) continue;
       auto& terminator = *predecessor.instructions().back();
-      if (&predecessor == block.get() || terminator.opcode() != Opcode::Br || &terminator.operand(0) != block.get()) continue;
+      if (terminator.opcode() != Opcode::Br || &terminator.operand(0) != &block) continue;
       std::map<Value*, Value*> values;
       auto mapped = [&](Value& value) -> Value& {
         const auto found = values.find(&value); return found == values.end() ? value : *found->second;
       };
       predecessor.erase(terminator); Builder builder(predecessor);
-      for (const auto& instruction : block->instructions()) {
+      for (const auto& instruction : block.instructions()) {
         if (instruction->opcode() == Opcode::Phi) { values[instruction.get()] = &mapped(instruction->operand(0)); continue; }
         std::vector<Value*> operands;
         for (std::size_t i = 0; i < instruction->operandCount(); ++i) operands.push_back(&mapped(instruction->operand(i)));
@@ -98,19 +115,22 @@ std::size_t simplifyCFG(Function& function, FunctionAnalysisManager& analyses) {
           }
         }
       }
-      for (const auto& instruction : block->instructions()) {
+      for (const auto& instruction : block.instructions()) {
         const auto found = values.find(instruction.get());
         if (found != values.end()) instruction->replaceAllUsesWith(*found->second);
       }
       for (const auto& target : function.blocks()) {
-        if (target.get() == block.get()) continue;
+        if (target.get() == &block) continue;
         for (const auto& phi : target->instructions()) {
           if (phi->opcode() != Opcode::Phi) break;
           for (std::size_t i = 1; i < phi->operandCount(); i += 2)
-            if (&phi->operand(i) == block.get()) phi->setOperand(i, predecessor);
+            if (&phi->operand(i) == &block) phi->setOperand(i, predecessor);
         }
       }
-      auto* removed = block.get(); function.eraseBlocks({removed}); merged = true; ++changes; break;
+      erased.insert(&block);
+      function.eraseBlocks({&block});
+      merged = true;
+      ++changes;
     }
     analyses.invalidate(function, !(changed || merged));
     if (!changed && !merged) break;

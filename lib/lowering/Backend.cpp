@@ -17,10 +17,14 @@ std::string quote(const std::string& value) {
 }
 }
 std::string emitBackendManifest(const LoweredModule& result) {
+  return emitBackendManifest(result, nullptr);
+}
+std::string emitBackendManifest(const LoweredModule& result, const std::string* ir_text) {
   if(!result.module)throw std::invalid_argument("manifest requires an owned IR module");
   const auto& module=*result.module;std::ostringstream out;
   std::uint64_t fingerprint=14695981039346656037ULL;
-  for(unsigned char byte:ir::print(module)){fingerprint^=byte;fingerprint*=1099511628211ULL;}
+  const std::string rendered=ir_text?std::string():ir::print(module);
+  for(unsigned char byte:ir_text?*ir_text:rendered){fingerprint^=byte;fingerprint*=1099511628211ULL;}
   std::ostringstream hash;hash<<std::hex<<std::setw(16)<<std::setfill('0')<<fingerprint;
   out<<"{\"schema\":1,\"llvm_ir_version\":18,\"semantic_baseline\":"<<quote(semanticBaseline)
      <<",\"runtime_abi\":"<<quote(result.runtime_abi)<<",\"target\":"<<quote(module.target().triple)

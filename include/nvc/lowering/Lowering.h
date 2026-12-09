@@ -36,6 +36,12 @@ struct LoweringOptions {
   bool wide_range_induction = true;
   std::optional<AbiRecordOptions> abi_record;
   bool emit_entrypoint = false; // exactly one primary Nova main(), else library
+  // Debug aid: verify the whole module after every middle-end pass. The final
+  // delivery verification always runs. Off by default for compile throughput.
+  bool verify_each_pass = false;
+  // Debug aid: verify the module at the end of lowering. The delivery path
+  // verifies again after the pass pipeline, so production can skip this copy.
+  bool verify_lowering_output = true;
   // Explicit native/exported symbol overrides keyed by one-based DeclId.
   // ImportedNative declarations require this map; no guessed native ABI name.
   std::map<std::uint32_t, std::string> symbols;
@@ -78,10 +84,14 @@ struct LoweredModule {
 // exposes a partially lowered module. No LLVM library or backend is linked.
 diagnostics::Result<LoweredModule> lower(const nova::ast::v1::TranslationUnit& unit,
                                          const LoweringOptions& options);
-// Delivery checks target configuration, verifies IR, and emits LLVM-18 text.
-// This is also the bridge for modules constructed by existing middle-end users.
-diagnostics::Result<std::string> emitBackendIR(const ir::Module& module);
+// Delivery checks target configuration, verifies IR (unless the caller just
+// verified it), and emits LLVM-18 text. This is also the bridge for modules
+// constructed by existing middle-end users.
+diagnostics::Result<std::string> emitBackendIR(const ir::Module& module, bool verify_first = true);
 std::string emitBackendManifest(const LoweredModule& module);
+// Uses already-rendered IR text for the fingerprint when provided; otherwise
+// renders and verifies the module again.
+std::string emitBackendManifest(const LoweredModule& module, const std::string* ir_text);
 diagnostics::Result<std::string> emitAbiDeclarations(const nova::ast::v1::TranslationUnit& unit,
     const LoweredModule& module, const AbiRecordOptions& options);
 

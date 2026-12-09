@@ -43,6 +43,7 @@ void Lowerer::rootsLeave() {
 }
 void Lowerer::rootValue(Value& value) {
   if (!roots_ || async_ || (value.type().kind() != TypeKind::Pointer && !value.type().isAggregate())) return;
+  if (stackAddress(value)) return;
   auto& address = slot(value.type()); builder().store(value, address);
   auto kind = value.type().kind() == TypeKind::Pointer ? 1 : &value.type() == &arrayType() ? 3 : 2;
   (void)rt("root_slot", context().voidType(), {roots_, &address, &integer(32, kind)});

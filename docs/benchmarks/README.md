@@ -1,6 +1,10 @@
 # 编译组件基准与用例迁移
 
 正式的 Nova 源码到实际 LLVM 18 后端汇编测量见 [端到端 benchmark](end-to-end.md)。
+与 Clang/GCC 的编译时间、规模退化和逐 Pass 瓶颈分析见
+[编译器对比基准](compiler-comparison.md)；优化实施与复测结果见
+[编译性能优化报告](compiler-optimization.md)。
+
 本文保留手工 AST/宿主兼容测试，用于分阶段定位成本。
 
 基准支持两种输入：默认手工构建 Typed AST；`--source` 生成并读取真实 Nova 源码，经前端产生 Typed AST。使用独立参考结果检查优化前后行为，再测量；不把生成器“生成了 IR”当性能或正确性结论。
