@@ -4,6 +4,7 @@
 与 Clang/GCC 的编译时间、规模退化和逐 Pass 瓶颈分析见
 [编译器对比基准](compiler-comparison.md)；优化实施与复测结果见
 [编译性能优化报告](compiler-optimization.md)。
+大规模源码语料与编译器压力测试见 [压力测试说明](../../tests/stress/README.md)。
 
 本文保留手工 AST/宿主兼容测试，用于分阶段定位成本。
 

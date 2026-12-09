@@ -387,7 +387,9 @@ void Parser::parseClass(Decl* decl) {
 
   expectPunct(Punct::LBrace, "after class header");
   while (!atPunct(Punct::RBrace) && !at(TokKind::EndOfFile)) {
+    const auto before = pos_;
     parseMemberGroup(klass);
+    if (pos_ == before) ++pos_; // malformed member: always make progress
   }
   expectPunct(Punct::RBrace, "to close class body");
   eatPunct(Punct::Semi); // optional trailing semicolon (§10.1 [3])
@@ -413,9 +415,17 @@ void Parser::parseMemberGroup(ClassDecl* klass) {
     return;
   }
   ++pos_;
-  expectPunct(Punct::LBrace, "after access specifier");
+  if (!atPunct(Punct::LBrace)) {
+    errorAtCur("expected '{' after class access specifier");
+    syncTo({Punct::RBrace, Punct::Semi});
+    eatPunct(Punct::Semi);
+    return;
+  }
+  ++pos_;
   while (!atPunct(Punct::RBrace) && !at(TokKind::EndOfFile)) {
+    const auto before = pos_;
     parseMember(klass, vis);
+    if (pos_ == before) ++pos_; // a stray ';' or malformed token must not loop forever
   }
   expectPunct(Punct::RBrace, "to close access group");
 }

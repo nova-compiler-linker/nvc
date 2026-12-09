@@ -221,6 +221,18 @@ TEST(parser_recovers_after_multiple_bad_declarations) {
   EXPECT(r.output->module != nullptr);
 }
 
+TEST(malformed_class_member_terminates) {
+  // Regression: a visibility group followed by a stray 'static' member used
+  // to leave the member loop without consuming a token.
+  auto r = parse(
+      "class C { public static let k: int = 3; "
+      "public { function __constructor__() {} } }\n"
+      "function valid() -> int { return 1; }\n");
+  EXPECT(!r.ok());
+  EXPECT(r.output != nullptr);
+  EXPECT(r.output->module != nullptr);
+}
+
 TEST(empty_and_comment_only_modules_remain_safe) {
   auto empty = parse("");
   EXPECT(empty.ok());
