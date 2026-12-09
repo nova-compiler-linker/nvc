@@ -81,7 +81,7 @@
 
 - `lib/lowering/Lowering.cpp`：`local()` 和参数 setup 只在槽类型是 pointer/aggregate，或该声明确实出现在 `Category::Borrow` 的借用事实/`BindReferenceExpr` 的根时，才调用 `region_bind`。`borrowed_slots_` 预扫描来源是 `unit_.borrows` 的 `root_declaration` 和 `BindReferenceExpr` 的 `DeclRef`。
 - `lib/lowering/Managed.inc` 的 `rootValue`：对 `alloca` 及其 GEP/pointer-offset 派生地址不再登记 GC 根；栈地址不是托管对象，真正含指针的槽仍由 `initializeRootSlot` 登记。
-- 结果：标量槽可以被 `mem2reg` 提升；`branch_chain` 1024 的 IR 从 4.19 MB/43,025 指令降到约 0.9 MB/11,259 指令；`many_functions` 1024 从 9.93 MB/101,393 指令降到 3.3 MB/25,999 指令。
+- 结果：标量槽可以被 `mem2reg` 提升；`branch_chain` 1024 的 IR 从 4.19 MB/43,025 指令降到 1.48 MB/11,259 指令；`many_functions` 1024 从 9.93 MB/101,393 指令降到 3.58 MB/25,999 指令。
 
 ### 5. 按函数跳过 roots/region
 
@@ -150,7 +150,7 @@
 
 ## 仍存在的差距
 
-1. **源→目标文件仍未全面超过 Clang**：`many_functions` 1024 在 `--opt 2` 下 886.6 ms vs Clang 393.3 ms，`--opt 0` 下 455.6 ms；`branch_chain`/`loops` 在 `--opt 0` 下已快于 Clang。主要成本是独立 LLVM 后端对 3.3 MB/6,717 块的未完全折叠 IR 做 codegen，以及 Python 清单桥的进程开销。下一步：把清单桥改为原生 exec、对 `x*c+const` 这类线性表达式合并多次检查、减少 trap 冷块。
+1. **源→目标文件仍未全面超过 Clang**：`many_functions` 1024 在 `--opt 2` 下 886.6 ms vs Clang 393.3 ms，`--opt 0` 下 455.6 ms；`branch_chain`/`loops` 在 `--opt 0` 下已快于 Clang。主要成本是独立 LLVM 后端对 3.58 MB/6,717 块的未完全折叠 IR 做 codegen，以及 Python 清单桥的进程开销。下一步：把清单桥改为原生 exec、对 `x*c+const` 这类线性表达式合并多次检查、减少 trap 冷块。
 2. **运行期 range_sum 仍慢**：303.7 µs/次 vs Clang 15.8 µs。整数检查、测试 Runtime 的根/区域记账和测试宿主循环都在里面；`call_chain` 已持平，说明标量调用/参数改动有效。生产 Runtime 和真实负载需单独验收。
 3. **`loops` 的 `mem2reg` 已不是瓶颈**：range 循环直接 SSA 后，loops 128 的优化阶段约 10 ms，完整源码→IR 18.3 ms；若继续压缩，应优先看前端 AST 构建和打印器。
 4. **后端 `--opt 2` 与 `--opt 0` 是两个端点**：前者运行期代码更好，后者编译更快。报告同时保留，不把其中一个当作唯一目标；正式发布前应按目标代码质量选定后端默认档位。
