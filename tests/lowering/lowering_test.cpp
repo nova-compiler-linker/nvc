@@ -110,11 +110,33 @@ void generators() {
   std::get<ast::ForEachStmt>(f.unit.statements[loop.value-1].payload).body=abandonment_body;
   emit(f,"generator_abandon");
 }
+void constantArithmetic() {
+  auto one_parameter = [](Fixture& f) { auto fn=f.function(); auto p=f.parameter(fn,"p",f.int_t); return std::pair{fn,p}; };
+  { Fixture f; auto [fn,p]=one_parameter(f); f.body(fn,{f.ret(fn,f.binary(ast::BinaryOp::Add,f.read(p),f.number(1)))});
+    auto text=emit(f,"constant_add"); CHECK(text.find("icmp sgt i32")!=std::string::npos); CHECK(text.find("add i32")!=std::string::npos); CHECK(text.find("sext i32")==std::string::npos); }
+  { Fixture f; auto [fn,p]=one_parameter(f); f.body(fn,{f.ret(fn,f.binary(ast::BinaryOp::Add,f.number(-1),f.read(p)))});
+    auto text=emit(f,"constant_add_left"); CHECK(text.find("icmp slt i32")!=std::string::npos); CHECK(text.find("add i32")!=std::string::npos); }
+  { Fixture f; auto [fn,p]=one_parameter(f); f.body(fn,{f.ret(fn,f.binary(ast::BinaryOp::Subtract,f.read(p),f.number(1)))});
+    auto text=emit(f,"constant_sub"); CHECK(text.find("icmp slt i32")!=std::string::npos); CHECK(text.find("sub i32")!=std::string::npos); }
+  { Fixture f; auto [fn,p]=one_parameter(f); f.body(fn,{f.ret(fn,f.binary(ast::BinaryOp::Multiply,f.read(p),f.number(2)))});
+    auto text=emit(f,"constant_mul"); CHECK(text.find("icmp sgt i32")!=std::string::npos); CHECK(text.find("icmp slt i32")!=std::string::npos); CHECK(text.find("mul i32")!=std::string::npos); }
+  { Fixture f; auto [fn,p]=one_parameter(f); f.body(fn,{f.ret(fn,f.binary(ast::BinaryOp::Multiply,f.read(p),f.number(1)))});
+    auto text=emit(f,"constant_mul_one"); CHECK(text.find("mul i32")==std::string::npos); CHECK(text.find("__nova_trap")==std::string::npos); }
+  { Fixture f; auto [fn,p]=one_parameter(f); f.body(fn,{f.ret(fn,f.binary(ast::BinaryOp::Multiply,f.read(p),f.number(0)))});
+    auto text=emit(f,"constant_mul_zero"); CHECK(text.find("mul i32")==std::string::npos); CHECK(text.find("__nova_trap")==std::string::npos); }
+  { Fixture f; auto [fn,p]=one_parameter(f); f.body(fn,{f.ret(fn,f.binary(ast::BinaryOp::Divide,f.read(p),f.number(1)))});
+    auto text=emit(f,"constant_div_one"); CHECK(text.find("sdiv")==std::string::npos); CHECK(text.find("__nova_trap")==std::string::npos); }
+  { Fixture f; auto [fn,p]=one_parameter(f); f.body(fn,{f.ret(fn,f.binary(ast::BinaryOp::Remainder,f.read(p),f.number(1)))});
+    auto text=emit(f,"constant_mod_one"); CHECK(text.find("srem")==std::string::npos); CHECK(text.find("__nova_trap")==std::string::npos); }
+}
 void ranges() {
   Fixture f; auto fn=f.function(); auto sum=f.variable("sum",f.int_t,f.number(0)), item=f.variable("item",f.int_t);
   auto body=f.block({f.stmt(ast::ExprStmt{f.assign(sum,f.binary(ast::BinaryOp::Add,f.read(sum),f.read(item)))})});
   auto loop=f.stmt(ast::ForRangeStmt{item,f.scope(),f.number(0),f.number(10),f.number(1),body});
-  f.body(fn,{f.stmt(ast::DeclStmt{sum}),loop,f.ret(fn,f.read(sum))}); emit(f,"range");
+  f.body(fn,{f.stmt(ast::DeclStmt{sum}),loop,f.ret(fn,f.read(sum))});
+  auto range_text=emit(f,"range");
+  CHECK(range_text.find("phi i64")!=std::string::npos);
+  CHECK(range_text.find("alloca i64")==std::string::npos);
   auto unset=f.options; unset.wide_range_induction=false; CHECK(!lower(f.unit,unset));
 }
 #include "Additional.inc"
@@ -133,7 +155,7 @@ void rejections() {
 int main(int argc,char**argv) {
   try {
     if(argc==2) { output=argv[1]; std::filesystem::create_directories(output); }
-    scalar(); strings(); assignments(); arrays(); async(); objects(); generators(); ranges(); references(); views(); aggregateConstants(); arrayIteration(); taskExits(); taskLoopExits(); generatorChildren(); nativeBoundary(); borrowedGenerator(); builtinOutputs(); borrowJoin(); shortCircuit(); rejections();
-    std::cout<<"21 lowering groups passed\n";
+    scalar(); strings(); assignments(); arrays(); async(); objects(); generators(); ranges(); constantArithmetic(); references(); views(); aggregateConstants(); arrayIteration(); taskExits(); taskLoopExits(); generatorChildren(); nativeBoundary(); borrowedGenerator(); builtinOutputs(); borrowJoin(); shortCircuit(); rejections();
+    std::cout<<"22 lowering groups passed\n";
   } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }

@@ -36,7 +36,7 @@ void Lowerer::writeAt(Value& address, std::size_t bytes, Value& value) {
 }
 void Lowerer::rootsEnter() {
   roots_ = nullptr;
-  if (managed_needed_ && !async_) roots_ = &rt("roots_enter", context().pointerType(), {});
+  if (managed_needed_ && function_managed_ && !async_) roots_ = &rt("roots_enter", context().pointerType(), {});
 }
 void Lowerer::rootsLeave() {
   if (roots_) (void)rt("roots_leave", context().voidType(), {roots_});
@@ -239,6 +239,117 @@ void Lowerer::initializeRootSlot(Value& address, const Type& type) {
     else builder().store(integer(64, 0), second);
   }
   if (roots_ && !async_) (void)rt("root_slot", context().voidType(), {roots_, &address, &integer(32, type.kind() == TypeKind::Pointer ? 1 : &type == &arrayType() ? 3 : 2)});
+}
+void Lowerer::scanManagedType(ast::TypeId id) {
+  const auto& t = type(id);
+  if (t.kind() == TypeKind::Pointer || t.isAggregate()) scan_managed_ = true;
+}
+void Lowerer::scanManagedDecl(ast::DeclId id) {
+  const auto& d = declaration(id);
+  if (const auto* v = std::get_if<ast::VariableDecl>(&d.payload)) {
+    scanManagedType(v->type);
+    if (v->binding != ast::BindingMode::Value) scan_managed_ = true;
+    if (v->initializer) scanManagedExpr(*v->initializer);
+  }
+}
+void Lowerer::scanManagedExpr(ast::ExprId id) {
+  if (!scan_expr_.insert(id.value).second) return;
+  const auto& e = expression(id);
+  if (e.info.category == ast::Category::Borrow) scan_managed_ = true;
+  scanManagedType(e.info.type);
+  std::visit(Visit{
+    [&](const ast::BoolLiteral&) {},
+    [&](const ast::CharLiteral&) {},
+    [&](const ast::IntLiteral&) {},
+    [&](const ast::FloatLiteral&) {},
+    [&](const ast::StringLiteral&) { scan_managed_ = true; },
+    [&](const ast::NoneLiteral&) {},
+    [&](const ast::ArrayLiteral& n) { scan_managed_ = true; for (auto v : n.elements) scanManagedExpr(v); },
+    [&](const ast::DeclRefExpr& n) { scanManagedDecl(n.declaration); },
+    [&](const ast::ReadExpr& n) { scanManagedExpr(n.place); },
+    [&](const ast::UnaryExpr& n) { scanManagedExpr(n.operand); },
+    [&](const ast::BinaryExpr& n) { scanManagedExpr(n.left); scanManagedExpr(n.right); },
+    [&](const ast::ConvertExpr& n) { scanManagedExpr(n.operand); },
+    [&](const ast::MaterializeTemporaryExpr& n) { scanManagedExpr(n.value); },
+    [&](const ast::BindReferenceExpr& n) { scan_managed_ = true; scanManagedExpr(n.place); },
+    [&](const ast::AssignExpr& n) {
+      if (const auto* ref = std::get_if<ast::DeclRefExpr>(&expression(n.target).payload)) assigned_.insert(ref->declaration.value);
+      scanManagedExpr(n.target); scanManagedExpr(n.value);
+    },
+    [&](const ast::MultiAssignExpr& n) {
+      for (auto v : n.targets) {
+        if (const auto* ref = std::get_if<ast::DeclRefExpr>(&expression(v).payload)) assigned_.insert(ref->declaration.value);
+        scanManagedExpr(v);
+      }
+      for (auto v : n.values) scanManagedExpr(v);
+    },
+    [&](const ast::CallExpr& n) {
+      if (n.receiver) scanManagedExpr(*n.receiver);
+      for (const auto& argument : n.arguments) scanManagedExpr(argument.expression);
+    },
+    [&](const ast::ConstructExpr& n) {
+      scan_managed_ = true;
+      for (const auto& argument : n.arguments) scanManagedExpr(argument.expression);
+    },
+    [&](const ast::FieldExpr& n) { scanManagedExpr(n.object); scanManagedDecl(n.field); },
+    [&](const ast::IndexExpr& n) { scanManagedExpr(n.object); for (auto v : n.indices) scanManagedExpr(v); },
+    [&](const ast::StringSliceExpr& n) { scan_managed_ = true; scanManagedExpr(n.string); scanManagedExpr(n.begin); scanManagedExpr(n.end); },
+    [&](const ast::BlockExpr& n) {
+      for (auto s : n.statements) scanManagedStmt(s);
+      if (n.tail) scanManagedExpr(*n.tail);
+    },
+    [&](const ast::IfExpr& n) {
+      scanManagedExpr(n.condition); scanManagedExpr(n.then_block);
+      if (n.else_branch) scanManagedExpr(*n.else_branch);
+    },
+    [&](const ast::MatchExpr& n) {
+      scanManagedExpr(n.subject);
+      for (const auto& arm : n.arms) {
+        std::visit(Visit{
+          [&](const ast::ValuePattern& p) { scanManagedExpr(p.value); },
+          [&](const ast::PredicatePattern& p) { scanManagedExpr(p.condition); }
+        }, arm.pattern);
+        scanManagedExpr(arm.body);
+      }
+      if (n.else_block) scanManagedExpr(*n.else_block);
+    },
+    [&](const ast::AwaitExpr& n) { scan_managed_ = true; scanManagedExpr(n.task); }
+  }, e.payload);
+}
+void Lowerer::scanManagedStmt(ast::StmtId id) {
+  if (!scan_stmt_.insert(id.value).second) return;
+  std::visit(Visit{
+    [&](const ast::ExprStmt& n) { scanManagedExpr(n.expression); },
+    [&](const ast::DeclStmt& n) { scanManagedDecl(n.declaration); },
+    [&](const ast::WhileStmt& n) { scanManagedExpr(n.condition); scanManagedExpr(n.body); },
+    [&](const ast::ForRangeStmt& n) {
+      scanManagedDecl(n.variable); scanManagedExpr(n.start); scanManagedExpr(n.stop);
+      scanManagedExpr(n.step); scanManagedExpr(n.body);
+    },
+    [&](const ast::ForEachStmt& n) {
+      scanManagedDecl(n.variable);
+      if (n.kind == ast::IterableKind::Stream) scan_managed_ = true;
+      scanManagedExpr(n.iterable); scanManagedExpr(n.body);
+    },
+    [&](const ast::ReturnStmt& n) { if (n.value) scanManagedExpr(*n.value); },
+    [&](const ast::BreakStmt&) {},
+    [&](const ast::ContinueStmt&) {},
+    [&](const ast::YieldStmt& n) { scan_managed_ = true; scanManagedExpr(n.value); }
+  }, statement(id).payload);
+}
+bool Lowerer::functionNeedsManaged(ast::DeclId id) {
+  scan_expr_.clear(); scan_stmt_.clear(); assigned_.clear(); scan_managed_ = false;
+  const auto& f = function(id);
+  bool needs = f.execution != ast::ExecutionKind::Sync || f.is_constructor || f.self_parameter.has_value();
+  scanManagedType(f.result.type);
+  for (auto p : f.parameters) {
+    const auto& v = variable(p);
+    scanManagedType(v.type);
+    if (v.binding != ast::BindingMode::Value) scan_managed_ = true;
+    if (v.initializer) scanManagedExpr(*v.initializer);
+  }
+  if (f.body) scanManagedExpr(*f.body);
+  return needs || scan_managed_;
 }
 void Lowerer::entrypoint() {
   std::optional<ast::DeclId> main;

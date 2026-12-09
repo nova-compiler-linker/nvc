@@ -1,8 +1,10 @@
 // CLI entry point; LLVM TargetMachine emission lives in nova_backend_codegen.
 #include "nova/backend/CodeGen.h"
 #include "llvm/Config/llvm-config.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -11,6 +13,7 @@ namespace {
 struct Arguments {
   std::string input;
   std::string output;
+  std::string fingerprint;
   nova::backend::CodeGenOptions codegen;
 };
 
@@ -23,6 +26,7 @@ void usage(llvm::raw_ostream &out) {
       << "  --features LIST    LLVM target feature string (default: empty)\n"
       << "  --opt 0|1|2|3      LLVM codegen optimization level (default: 0)\n"
       << "  --reloc-model static|pic  Relocation model (default: static)\n"
+      << "  --fingerprint HEX  Reject the input unless its FNV-1a64 digest matches\n"
       << "  -h, --help         Show this help\n";
 }
 
@@ -72,6 +76,12 @@ bool parseArgs(int argc, char **argv, Arguments &args, bool &help) {
         llvm::errs() << "error: --opt must be 0, 1, 2, or 3\n";
         return false;
       }
+    } else if (arg == "--fingerprint") {
+      if (!readValue(i, argc, argv, args.fingerprint)) return false;
+      if (args.fingerprint.size() != 16) {
+        llvm::errs() << "error: --fingerprint must be a 16-digit hexadecimal FNV-1a64 digest\n";
+        return false;
+      }
     } else if (arg == "--reloc-model") {
       std::string value;
       if (!readValue(i, argc, argv, value)) return false;
@@ -104,6 +114,26 @@ int main(int argc, char **argv) {
   if (help) {
     usage(llvm::outs());
     return 0;
+  }
+  if (!args.fingerprint.empty()) {
+    auto buffer = llvm::MemoryBuffer::getFile(args.input);
+    if (!buffer) {
+      llvm::errs() << "error: cannot read " << args.input << " for fingerprint verification\n";
+      return 1;
+    }
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char byte : (*buffer)->getBuffer()) {
+      hash ^= byte;
+      hash *= 1099511628211ULL;
+    }
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string actual(16, '0');
+    for (unsigned i = 0; i < 16; ++i) actual[15 - i] = digits[(hash >> (i * 4)) & 15];
+    if (actual != args.fingerprint) {
+      llvm::errs() << "error: input fingerprint " << actual
+                   << " does not match manifest " << args.fingerprint << "\n";
+      return 2;
+    }
   }
   if (llvm::Error error =
           nova::backend::compileIRFile(args.input, args.output, args.codegen)) {

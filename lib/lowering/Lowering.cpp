@@ -89,9 +89,19 @@ private:
   std::map<std::uint32_t, Loop> loops_;
   Function* string_compare_ = nullptr;
   Value* roots_ = nullptr;
+  std::map<std::uint32_t, Value*> values_;
   bool ctor_preamble_ = false;
   bool managed_needed_ = false, borrowing_needed_ = false;
+  bool function_managed_ = false, function_borrowing_ = false;
   bool async_ = false, generator_ = false;
+  std::set<std::uint32_t> scan_expr_, scan_stmt_;
+  std::set<std::uint32_t> assigned_;
+  bool scan_managed_ = false;
+  bool functionNeedsManaged(ast::DeclId id);
+  void scanManagedType(ast::TypeId id);
+  void scanManagedDecl(ast::DeclId id);
+  void scanManagedExpr(ast::ExprId id);
+  void scanManagedStmt(ast::StmtId id);
   Value* frame_ = nullptr;
   std::size_t frame_bytes_ = 16, result_offset_ = 16;
   std::vector<std::pair<unsigned, BasicBlock*>> states_;
@@ -329,8 +339,20 @@ void Lowerer::guard(Value& bad, const char* code, std::int32_t numeric_code) {
 }
 Value& Lowerer::checkedInteger(ast::BinaryOp op, Value& left, Value& right) {
   if (!left.type().isInteger() || left.type().bits() != 32 || &left.type() != &right.type()) fail("lowering_invalid_ast", "integer arithmetic requires explicit int operands");
+  auto constant = [](Value& value, std::int32_t& out) {
+    if (value.kind() != ValueKind::ConstantInt) return false;
+    out = static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<ConstantInt&>(value).bits()));
+    return true;
+  };
+  std::int32_t left_value = 0, right_value = 0;
+  const bool left_is_constant = constant(left, left_value);
+  const bool right_is_constant = constant(right, right_value);
   if (op == ast::BinaryOp::Divide || op == ast::BinaryOp::Remainder) {
-    if (right.kind() == ValueKind::ConstantInt && static_cast<ConstantInt&>(right).bits() == 0) fail("nova_integer_overflow", "NOVA-R-INT-OVERFLOW: " + std::string("integer division or remainder by zero"));
+    if (right_is_constant) {
+      if (right_value == 0) fail("nova_integer_overflow", "NOVA-R-INT-OVERFLOW: integer division or remainder by zero");
+      if (right_value == 1) return op == ast::BinaryOp::Divide ? left : integer(32, 0);
+      if (right_value != -1) return mark(builder().binary(op == ast::BinaryOp::Divide ? Opcode::SDiv : Opcode::SRem, left, right));
+    }
     auto& zero = builder().compare(Predicate::EQ, right, integer(32, 0));
     auto& min = builder().compare(Predicate::EQ, left, integer(32, std::numeric_limits<std::int32_t>::min()));
     auto& minus_one = builder().compare(Predicate::EQ, right, integer(32, -1));
@@ -338,6 +360,51 @@ Value& Lowerer::checkedInteger(ast::BinaryOp op, Value& left, Value& right) {
     auto& invalid = builder().binary(Opcode::Or, zero, overflow);
     guard(invalid, "NOVA-R-INT-OVERFLOW", options_.runtime.arithmetic_code);
     return mark(builder().binary(op == ast::BinaryOp::Divide ? Opcode::SDiv : Opcode::SRem, left, right));
+  }
+  // Constant-operand arithmetic uses one-sided range checks and native i32
+  // operations instead of widening every operation to i64. This is the same
+  // overflow contract with fewer instructions and one trap edge per check.
+  if (op == ast::BinaryOp::Add && (right_is_constant || left_is_constant)) {
+    Value& variable = right_is_constant ? left : right;
+    const std::int32_t amount = right_is_constant ? right_value : left_value;
+    if (amount == 0) return variable;
+    Value& bound = amount > 0
+      ? integer(32, std::numeric_limits<std::int32_t>::max() - amount)
+      : integer(32, std::numeric_limits<std::int32_t>::min() - amount);
+    auto& bad = amount > 0
+      ? builder().compare(Predicate::SGT, variable, bound)
+      : builder().compare(Predicate::SLT, variable, bound);
+    guard(bad, "NOVA-R-INT-OVERFLOW", options_.runtime.arithmetic_code);
+    return mark(builder().binary(Opcode::Add, variable, integer(32, amount)));
+  }
+  if (op == ast::BinaryOp::Subtract && right_is_constant) {
+    if (right_value == 0) return left;
+    Value& bound = right_value > 0
+      ? integer(32, static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) + right_value)
+      : integer(32, static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max()) + right_value);
+    auto& bad = right_value > 0
+      ? builder().compare(Predicate::SLT, left, bound)
+      : builder().compare(Predicate::SGT, left, bound);
+    guard(bad, "NOVA-R-INT-OVERFLOW", options_.runtime.arithmetic_code);
+    return mark(builder().binary(Opcode::Sub, left, integer(32, right_value)));
+  }
+  if (op == ast::BinaryOp::Multiply && (right_is_constant || left_is_constant)) {
+    Value& variable = right_is_constant ? left : right;
+    const std::int32_t amount = right_is_constant ? right_value : left_value;
+    if (amount == 0) return integer(32, 0);
+    if (amount == 1) return variable;
+    if (amount == -1) {
+      auto& bad = builder().compare(Predicate::EQ, variable, integer(32, std::numeric_limits<std::int32_t>::min()));
+      guard(bad, "NOVA-R-INT-OVERFLOW", options_.runtime.arithmetic_code);
+      return mark(builder().binary(Opcode::Sub, integer(32, 0), variable));
+    }
+    if (amount > 1) {
+      auto& high = builder().compare(Predicate::SGT, variable, integer(32, std::numeric_limits<std::int32_t>::max() / amount));
+      auto& low = builder().compare(Predicate::SLT, variable, integer(32, std::numeric_limits<std::int32_t>::min() / amount));
+      auto& bad = builder().binary(Opcode::Or, high, low);
+      guard(bad, "NOVA-R-INT-OVERFLOW", options_.runtime.arithmetic_code);
+      return mark(builder().binary(Opcode::Mul, variable, integer(32, amount)));
+    }
   }
   auto& a = builder().cast(Opcode::SExt, left, context().intType(64));
   auto& b = builder().cast(Opcode::SExt, right, context().intType(64));
@@ -610,21 +677,28 @@ void Lowerer::local(ast::DeclId id) {
 void Lowerer::lowerFunction(ast::DeclId id) {
   if (function(id).execution != ast::ExecutionKind::Sync) { lowerAsync(id); return; }
   function_id_ = id.value; function_ = functions_.at(id.value); block_ = &function_->addBlock();
+  function_managed_ = functionNeedsManaged(id);
+  function_borrowing_ = function_managed_;
   borrow_handles_.clear();borrow_values_.clear();regions_.clear();all_regions_.clear();loop_region_depths_.clear();
   rootsEnter();
-  if(borrowing_needed_){auto& function_region=rt("region_enter",context().pointerType(),{&context().nullPointer()});regions_.push_back(&function_region);all_regions_[function(id).function_scope.value]=&function_region;}
-  evaluated_.clear(); slots_.clear(); loops_.clear(); scope_handles_.clear(); scope_stack_.clear();
+  if(function_borrowing_){auto& function_region=rt("region_enter",context().pointerType(),{&context().nullPointer()});regions_.push_back(&function_region);all_regions_[function(id).function_scope.value]=&function_region;}
+  evaluated_.clear(); slots_.clear(); values_.clear(); loops_.clear(); scope_handles_.clear(); scope_stack_.clear();
   const auto& f = function(id);
   if (f.self_parameter) { auto& self = slot(context().pointerType()); builder().store(function_->argument(0), self); slots_[f.self_parameter->value] = &self; rootValue(function_->argument(0)); }
   for (std::size_t i = 0; i < f.parameters.size(); ++i) {
     const auto pid = f.parameters[i]; const auto& v = variable(pid);
     if (v.binding != ast::BindingMode::Value) { slots_[pid.value] = &function_->argument(i + (f.self_parameter ? 1 : 0)); borrow_handles_.insert(slots_[pid.value]); }
     else {
+      const auto& slot_type = type(v.type);
+      if (slot_type.kind() != TypeKind::Pointer && !slot_type.isAggregate() &&
+          !assigned_.count(pid.value) && !borrowed_slots_.count(pid.value)) {
+        values_[pid.value] = &function_->argument(i + (f.self_parameter ? 1 : 0));
+        continue;
+      }
       auto& address = slot(type(v.type)); slots_[pid.value] = &address;
       if (f.linkage == ast::Linkage::ImportedNative && builtin(v.type, ast::BuiltinKind::String))
         builder().store(builder().load(stringType(), function_->argument(i + (f.self_parameter ? 1 : 0))), address);
       else builder().store(function_->argument(i + (f.self_parameter ? 1 : 0)), address);
-      const auto& slot_type = type(v.type);
       if(!regions_.empty() && (slot_type.kind() == TypeKind::Pointer || slot_type.isAggregate() || borrowed_slots_.count(pid.value)))
         (void)rt("region_bind",context().voidType(),{regions_.back(),&address});
     }
@@ -860,6 +934,10 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
     [&](const ast::ReadExpr& n) -> Value* {
       const auto& source = expression(n.place);
       if ((source.info.category != ast::Category::Place && source.info.category != ast::Category::Borrow) || !source.info.access.may_read || !sameType(source.info.type, e.info.type)) fail("lowering_invalid_ast", "Read requires a readable place/borrow of the same type");
+      if (const auto* ref = std::get_if<ast::DeclRefExpr>(&source.payload)) {
+        auto found = values_.find(ref->declaration.value);
+        if (found != values_.end()) return found->second;
+      }
       auto* address = emit(n.place); if (block_->terminated()) return nullptr;
       if (source.info.category == ast::Category::Borrow) address = &borrowAddress(requireValue(address));
       return &mark(builder().load(type(e.info.type), requireValue(address)));
@@ -1042,8 +1120,8 @@ Value* Lowerer::lowerBlock(const ast::BlockExpr& block) {
   const auto depth = scope_stack_.size();
   const auto region_depth=regions_.size();
   Value* parent=regions_.empty()?static_cast<Value*>(&context().nullPointer()):regions_.back();
-  if(borrowing_needed_){auto& region=rt("region_enter",context().pointerType(),{parent});regions_.push_back(&region);all_regions_[block.scope.value]=&region;}
-  if(borrowing_needed_){auto iteration=iteration_slots_.find(block.scope.value);if(iteration!=iteration_slots_.end())(void)rt("region_bind",context().voidType(),{regions_.back(),iteration->second});}
+  if(function_borrowing_){auto& region=rt("region_enter",context().pointerType(),{parent});regions_.push_back(&region);all_regions_[block.scope.value]=&region;}
+  if(function_borrowing_){auto iteration=iteration_slots_.find(block.scope.value);if(iteration!=iteration_slots_.end())(void)rt("region_bind",context().voidType(),{regions_.back(),iteration->second});}
   if (async_) {
     auto& task = readAt(*frame_, 8, context().pointerType());
     auto& scope = rt("scope_enter", context().pointerType(), {&task});
@@ -1310,18 +1388,27 @@ void Lowerer::lowerRange(ast::StmtId id, const ast::ForRangeStmt& n) {
   auto& first = builder().cast(Opcode::SExt, *start, context().intType(64));
   auto& last = builder().cast(Opcode::SExt, *stop, context().intType(64));
   auto& increment = builder().cast(Opcode::SExt, *step, context().intType(64));
-  auto& cursor = slot(context().intType(64)); builder().store(first, cursor);
-  auto& variable_slot = slot(context().intType(32)); slots_[n.variable.value] = &variable_slot; iterationSlot(n.body,variable_slot);
+  auto* preheader = block_;
+  const bool direct_variable = !async_ && borrowed_slots_.count(n.variable.value) == 0;
+  Value* variable_slot = nullptr;
+  if (!direct_variable) {
+    auto& s = slot(context().intType(32)); slots_[n.variable.value] = &s; variable_slot = &s;
+  } else if (slots_.count(n.variable.value) || values_.count(n.variable.value)) {
+    fail("lowering_invalid_ast", "reused loop variable declaration");
+  }
   auto& test = function_->addBlock(); auto& body = function_->addBlock(); auto& advance = function_->addBlock(); auto& exit = function_->addBlock();
   builder().branch(test); block_ = &test;
-  auto& current = builder().load(context().intType(64), cursor);
+  auto& cursor = builder().phi(context().intType(64)); cursor.addIncoming(first, *preheader);
+  auto& current = cursor;
   auto& positive = builder().compare(Predicate::SGT, increment, integer(64, 0));
   auto& ascending = builder().compare(Predicate::SLT, current, last); auto& descending = builder().compare(Predicate::SGT, current, last);
   auto& continues = builder().select(positive, ascending, descending); builder().conditionalBranch(continues, body, exit);
-  block_ = &body; auto& element = builder().cast(Opcode::Trunc, current, context().intType(32)); builder().store(element, variable_slot);
+  block_ = &body; auto& element = builder().cast(Opcode::Trunc, current, context().intType(32));
+  if (variable_slot) { builder().store(element, *variable_slot); iterationSlot(n.body,*variable_slot); }
+  else values_[n.variable.value] = &element;
   loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size(); loop_region_depths_[id.value]=regions_.size();
   (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
-  block_ = &advance; auto& next = builder().add(current, increment); builder().store(next, cursor); builder().branch(test);
+  block_ = &advance; auto& next = builder().add(current, increment); cursor.addIncoming(next, advance); builder().branch(test);
   loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
 void Lowerer::lowerEach(ast::StmtId id, const ast::ForEachStmt& n) {

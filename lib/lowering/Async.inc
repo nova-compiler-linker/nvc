@@ -98,9 +98,9 @@ void Lowerer::lowerAsync(ast::DeclId id) {
   auto* ramp = functions_.at(id.value);
   auto& resume = module().addFunction(ramp->name()+".resume", context().voidType(), {&context().pointerType()}, false, ir::Linkage::Internal);
   function_ = &resume; function_id_ = id.value; block_ = &resume.addBlock();
-  async_ = true; generator_ = f.execution == ast::ExecutionKind::Generator; frame_ = &resume.argument(0); roots_ = nullptr;
+  async_ = true; generator_ = f.execution == ast::ExecutionKind::Generator; function_managed_ = true; function_borrowing_ = true; frame_ = &resume.argument(0); roots_ = nullptr;
   borrow_handles_.clear();borrow_values_.clear();regions_.clear();all_regions_.clear();loop_region_depths_.clear();
-  evaluated_.clear(); slots_.clear(); loops_.clear(); loop_depths_.clear(); loop_streams_.clear(); scope_stack_.clear(); scope_handles_.clear(); parameter_offsets_.clear(); states_.clear(); frame_bytes_ = 16;
+  evaluated_.clear(); slots_.clear(); values_.clear(); loops_.clear(); loop_depths_.clear(); loop_streams_.clear(); scope_stack_.clear(); scope_handles_.clear(); parameter_offsets_.clear(); states_.clear(); frame_bytes_ = 16;
   const auto& result_type = f.result.mode == ast::ResultMode::Value ? type(f.result.type) : context().pointerType();
   if(borrowing_needed_){auto& region=rt("region_enter",context().pointerType(),{&context().nullPointer()});regions_.push_back(&region);all_regions_[f.function_scope.value]=&region;}
   result_offset_ = reserveFrame(result_type);

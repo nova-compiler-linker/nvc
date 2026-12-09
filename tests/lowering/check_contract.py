@@ -27,7 +27,7 @@ def main():
         data = json.loads(manifest.read_text(encoding='utf-8'))
         assert data['runtime_abi'] == 'nova-runtime-v1' and data['exports']
         backend = directory/'fake-backend.py'
-        backend.write_text('#!'+sys.executable+'\nimport pathlib,sys\nargs=sys.argv[1:]\nassert args[-1]=="x86_64-unknown-linux-gnu"\npathlib.Path(args[args.index("-o")+1]).write_text("accepted")\n')
+        backend.write_text('#!'+sys.executable+'\nimport pathlib,sys\nargs=sys.argv[1:]\nassert args[-1]=="x86_64-unknown-linux-gnu"\nexpected=args[args.index("--fingerprint")+1]\ndata=pathlib.Path(args[args.index("-i")+1]).read_bytes()\nh=14695981039346656037\nfor byte in data:\n h=((h^byte)*1099511628211)&((1<<64)-1)\nif f"{h:016x}"!=expected: sys.exit(2)\npathlib.Path(args[args.index("-o")+1]).write_text("accepted")\n')
         backend.chmod(0o700)
         if os.name == 'nt':
             launcher = directory/'fake-backend.cmd'

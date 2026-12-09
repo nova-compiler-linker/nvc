@@ -16,6 +16,10 @@ bool storesSlot(const Instruction& instruction, const Instruction& slot) {
 
 bool promoteSlot(Instruction& slot, Function& function, const DominatorTree& tree,
                  Mem2RegResult& result) {
+  const auto count = function.blocks().size();
+  // Only blocks that actually reference this slot need an instruction scan;
+  // the dataflow below still covers every block so definitions propagate.
+  std::vector<char> has_use(count, 0);
   for (const auto* use : slot.uses()) {
     const auto& user = use->user();
     if (!tree.reachable(user.block()) || user.isVolatile()) return false;
@@ -26,14 +30,14 @@ bool promoteSlot(Instruction& slot, Function& function, const DominatorTree& tre
     } else {
       return false; // Address escapes or has an unsupported use.
     }
+    has_use[tree.indexOf(user.block())] = 1;
   }
 
-  const auto count = function.blocks().size();
   std::vector<bool> writes(count, false), reads_before_write(count, false), reachable(count, false);
   for (std::size_t b = 0; b < count; ++b) {
     const auto& block = *function.blocks()[b];
     reachable[b] = tree.reachable(block);
-    if (!reachable[b]) continue;
+    if (!reachable[b] || !has_use[b]) continue;
     for (const auto& instruction : block.instructions()) {
       if (loadsSlot(*instruction, slot) && !writes[b]) reads_before_write[b] = true;
       if (storesSlot(*instruction, slot)) writes[b] = true;
@@ -127,14 +131,16 @@ bool promoteSlot(Instruction& slot, Function& function, const DominatorTree& tre
     const auto b = task.block;
     auto& block = *function.blocks()[b];
     Value* current = phis[b] ? phis[b] : task.incoming;
-    for (const auto& instruction : block.instructions()) {
-      if (loadsSlot(*instruction, slot)) {
-        if (!current) throw std::logic_error("mem2reg lost a proven reaching definition");
-        instruction->replaceAllUsesWith(*current);
-        erase.push_back(instruction.get());
-      } else if (storesSlot(*instruction, slot)) {
-        current = &instruction->operand(0);
-        erase.push_back(instruction.get());
+    if (has_use[b]) {
+      for (const auto& instruction : block.instructions()) {
+        if (loadsSlot(*instruction, slot)) {
+          if (!current) throw std::logic_error("mem2reg lost a proven reaching definition");
+          instruction->replaceAllUsesWith(*current);
+          erase.push_back(instruction.get());
+        } else if (storesSlot(*instruction, slot)) {
+          current = &instruction->operand(0);
+          erase.push_back(instruction.get());
+        }
       }
     }
     for (const auto* successor : tree.successors(block)) {
