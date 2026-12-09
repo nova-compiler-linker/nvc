@@ -5,6 +5,7 @@
 [编译器对比基准](compiler-comparison.md)；优化实施与复测结果见
 [编译性能优化报告](compiler-optimization.md)。
 大规模源码语料与编译器压力测试见 [压力测试说明](../../tests/stress/README.md)。
+NVC→LLVM 18→NVLD 的真实端到端生成/执行测试见 [端到端测试说明](../../tests/e2e/README.md)。
 
 本文保留手工 AST/宿主兼容测试，用于分阶段定位成本。
 

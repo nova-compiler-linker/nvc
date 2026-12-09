@@ -138,6 +138,16 @@ void ranges() {
   CHECK(range_text.find("phi i64")!=std::string::npos);
   CHECK(range_text.find("alloca i64")==std::string::npos);
   auto unset=f.options; unset.wide_range_induction=false; CHECK(!lower(f.unit,unset));
+
+  // Async frames spill values at resume boundaries; the induction cursor must
+  // stay in a frame slot or the resumed generator can repeat an element.
+  Fixture a; auto af=a.function("entry",a.int_t,ast::ExecutionKind::Async);
+  auto asum=a.variable("sum",a.int_t,a.number(0)), aitem=a.variable("item",a.int_t);
+  auto abody=a.block({a.stmt(ast::ExprStmt{a.assign(asum,a.binary(ast::BinaryOp::Add,a.read(asum),a.read(aitem)))})});
+  auto aloop=a.stmt(ast::ForRangeStmt{aitem,a.scope(),a.number(0),a.number(3),a.number(1),abody});
+  a.body(af,{a.stmt(ast::DeclStmt{asum}),aloop,a.ret(af,a.read(asum))});
+  auto async_range=emit(a,"async_range");
+  CHECK(async_range.find("phi i64")==std::string::npos);
 }
 #include "Additional.inc"
 void rejections() {

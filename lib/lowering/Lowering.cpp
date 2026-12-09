@@ -1396,19 +1396,30 @@ void Lowerer::lowerRange(ast::StmtId id, const ast::ForRangeStmt& n) {
   } else if (slots_.count(n.variable.value) || values_.count(n.variable.value)) {
     fail("lowering_invalid_ast", "reused loop variable declaration");
   }
+  Value* cursor_slot = nullptr;
+  if (async_) {
+    // Async frames spill values at resume boundaries; keep the cursor in a
+    // frame slot there instead of relying on phi renames across suspension.
+    cursor_slot = &slot(context().intType(64)); builder().store(first, *cursor_slot);
+  }
   auto& test = function_->addBlock(); auto& body = function_->addBlock(); auto& advance = function_->addBlock(); auto& exit = function_->addBlock();
   builder().branch(test); block_ = &test;
-  auto& cursor = builder().phi(context().intType(64)); cursor.addIncoming(first, *preheader);
-  auto& current = cursor;
+  Value* cursor_phi = nullptr;
+  Value* current = nullptr;
+  if (async_) current = &mark(builder().load(context().intType(64), *cursor_slot));
+  else { cursor_phi = &builder().phi(context().intType(64)); current = cursor_phi; static_cast<Instruction*>(cursor_phi)->addIncoming(first, *preheader); }
   auto& positive = builder().compare(Predicate::SGT, increment, integer(64, 0));
-  auto& ascending = builder().compare(Predicate::SLT, current, last); auto& descending = builder().compare(Predicate::SGT, current, last);
+  auto& ascending = builder().compare(Predicate::SLT, *current, last); auto& descending = builder().compare(Predicate::SGT, *current, last);
   auto& continues = builder().select(positive, ascending, descending); builder().conditionalBranch(continues, body, exit);
-  block_ = &body; auto& element = builder().cast(Opcode::Trunc, current, context().intType(32));
+  block_ = &body; auto& element = builder().cast(Opcode::Trunc, *current, context().intType(32));
   if (variable_slot) { builder().store(element, *variable_slot); iterationSlot(n.body,*variable_slot); }
   else values_[n.variable.value] = &element;
   loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size(); loop_region_depths_[id.value]=regions_.size();
   (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
-  block_ = &advance; auto& next = builder().add(current, increment); cursor.addIncoming(next, advance); builder().branch(test);
+  block_ = &advance; auto& next = builder().add(*current, increment);
+  if (async_) builder().store(next, *cursor_slot);
+  else static_cast<Instruction*>(cursor_phi)->addIncoming(next, advance);
+  builder().branch(test);
   loops_.erase(id.value); loop_depths_.erase(id.value); block_ = &exit;
 }
 void Lowerer::lowerEach(ast::StmtId id, const ast::ForEachStmt& n) {
