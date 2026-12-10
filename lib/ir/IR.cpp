@@ -502,11 +502,15 @@ GlobalVariable& Module::addExternalGlobal(std::string name, const Type& type, bo
 void Module::eraseGlobals(const std::vector<GlobalVariable*>& globals) {
   const std::set<GlobalVariable*> removed(globals.begin(), globals.end());
   require(removed.size() == globals.size(), "duplicate global in erase set");
-  for (const auto* global : globals)
+  std::vector<std::string> names;
+  names.reserve(globals.size());
+  for (const auto* global : globals) {
     require(global && &global->module() == this && global->uses().empty(), "cannot erase a foreign or used global");
+    names.push_back(global->name());
+  }
   globals_.erase(std::remove_if(globals_.begin(), globals_.end(),
                                [&](const auto& item) { return removed.count(item.get()) != 0; }), globals_.end());
-  for (const auto* global : globals) symbols_.erase(global->name());
+  for (const auto& name : names) symbols_.erase(name);
   if (!globals.empty()) ++revision_;
 }
 const DebugRecord& Module::debugRecord(DebugId id) const {
@@ -548,11 +552,17 @@ void Module::eraseDebugRecords(const std::vector<DebugId>& records) {
 void Module::eraseFunctions(const std::vector<Function*>& functions) {
   const std::set<Function*> removed(functions.begin(), functions.end());
   require(removed.size() == functions.size(), "duplicate function in erase set");
+  std::vector<std::string> names;
+  names.reserve(functions.size());
   for (const auto* function : functions) {
     require(function && &function->module() == this, "function is in another module");
     for (const auto* use : function->uses())
       require(removed.count(&use->user().block().function()) != 0,
               "function erase set has external live users");
+    for (const auto& data : data_)
+      for (const auto& relocation : data->relocations())
+        require(relocation.target != function, "function erase set has external data references");
+    names.push_back(function->name());
   }
   for (const auto* function : functions)
     for (const auto& block : function->blocks())
@@ -560,7 +570,7 @@ void Module::eraseFunctions(const std::vector<Function*>& functions) {
   functions_.erase(std::remove_if(functions_.begin(), functions_.end(),
                                 [&](const auto& item) { return removed.count(item.get()) != 0; }),
                    functions_.end());
-  for (const auto* function : functions) symbols_.erase(function->name());
+  for (const auto& name : names) symbols_.erase(name);
   if (!functions.empty()) ++revision_;
 }
 

@@ -76,6 +76,35 @@ void replacementAndErasure() {
   valid(f.module);
 }
 
+void symbolTableAfterErasure() {
+  Fixture f;
+  auto& dead_function = f.module.addFunction("dead_function", f.i32(), {});
+  Builder(dead_function.addBlock()).ret(f.integer(1));
+  auto& dead_global = f.module.addGlobal("dead_global", f.i32(), 0, false, Linkage::Internal);
+
+  f.module.eraseFunctions({&dead_function});
+  f.module.eraseGlobals({&dead_global});
+
+  // Reusing erased names proves the shared symbol table was cleaned without
+  // reading the name out of an already-destroyed function or global.
+  auto& replacement = f.module.addFunction("dead_function", f.i32(), {});
+  Builder(replacement.addBlock()).ret(f.integer(2));
+  auto& replacement_global = f.module.addGlobal("dead_global", f.i32(), 0, false, Linkage::Internal);
+  CHECK(replacement.name() == "dead_function");
+  CHECK(replacement_global.name() == "dead_global");
+  valid(f.module);
+}
+
+void dataReferenceKeepsFunctionLive() {
+  Fixture f;
+  auto& target = f.module.addFunction("target", f.i32(), {}, true);
+  f.module.addData("vtable", std::string(8, '\0'), {{0, &target}}, true);
+  rejects([&] { f.module.eraseFunctions({&target}); });
+  CHECK(f.module.functions().size() == 1);
+  CHECK(print(f.module).find("@\"target\"") != std::string::npos);
+  valid(f.module);
+}
+
 void diamondGolden() {
   Fixture f;
   auto& function = f.module.addFunction("choose", f.i32(), {&f.i1(), &f.i32(), &f.i32()});
@@ -377,6 +406,8 @@ int main() {
   const std::vector<std::pair<const char*, std::function<void()>>> tests = {
       {"context and constants", contextAndConstants},
       {"use replacement and erasure", replacementAndErasure},
+      {"symbol table after erasure", symbolTableAfterErasure},
+      {"data reference keeps function live", dataReferenceKeepsFunctionLive},
       {"diamond and deterministic text", diamondGolden},
       {"empty and unterminated definitions", emptyDefinitionAndMissingTerminator},
       {"operand type corruption", operandTypeCorruption},

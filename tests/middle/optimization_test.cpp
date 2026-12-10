@@ -156,6 +156,17 @@ void stripUnusedPrototypes() {
   CHECK(f.module.functions().size() == 2);
   CHECK(!run(f.module, "strip-dead-prototypes").changed);
 }
+void dataRelocationKeepsFunctionLive() {
+  Fixture f;
+  auto& callback = f.module.addFunction("callback", f.i32, {}, true);
+  f.module.addData("vtable", std::string(8, '\0'), {{0, &callback}}, true);
+  auto& entry = f.module.addFunction("entry", f.i32, {});
+  Builder b(entry.addBlock()); b.ret(f.number(0));
+  CHECK(!run(f.module, "strip-dead-prototypes").changed);
+  CHECK(!run(f.module, "globaldce").changed);
+  CHECK(f.module.functions().size() == 2);
+  CHECK(print(f.module).find("@\"callback\"") != std::string::npos);
+}
 void aliasFactsAndInvalidation() {
   Fixture f;
   auto& fn = f.module.addFunction("aliases", f.i32, {&f.context.pointerType(), &f.context.pointerType()});
@@ -925,6 +936,7 @@ int main() {
       {"globaldce visibility and recursion", globalDceVisibilityAndRecursion},
       {"globaldce function address exposure", globalDceEscapedAddress},
       {"unused external prototypes", stripUnusedPrototypes},
+      {"data relocation targets stay live", dataRelocationKeepsFunctionLive},
       {"basic-aa facts and invalidation", aliasFactsAndInvalidation},
       {"basic-aa escaped address", aliasEscapeIsConservative},
       {"memdep definitions and barriers", memoryDependenceFacts},

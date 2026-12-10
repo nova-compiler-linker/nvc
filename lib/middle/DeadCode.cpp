@@ -65,11 +65,24 @@ std::size_t eliminateAggressiveDeadCode(Function& function) {
   return removed.size();
 }
 
+namespace {
+bool referencedByData(const Module& module, const Function* function) {
+  for (const auto& data : module.dataConstants())
+    for (const auto& relocation : data->relocations())
+      if (relocation.target == function) return true;
+  return false;
+}
+} // namespace
+
 std::size_t eliminateGlobalDeadCode(Module& module) {
   std::set<const Function*> live;
   std::vector<const Function*> work;
   for (const auto& function : module.functions())
     if (function->linkage() == Linkage::External) work.push_back(function.get());
+  for (const auto& data : module.dataConstants())
+    for (const auto& relocation : data->relocations())
+      if (relocation.target && relocation.target->kind() == ValueKind::Function)
+        work.push_back(static_cast<const Function*>(relocation.target));
   while (!work.empty()) {
     const auto* function = work.back();
     work.pop_back();
@@ -93,7 +106,8 @@ std::size_t eliminateGlobalDeadCode(Module& module) {
 std::size_t stripDeadPrototypes(Module& module) {
   std::vector<Function*> removed;
   for (const auto& function : module.functions())
-    if (function->isDeclaration() && function->uses().empty()) removed.push_back(function.get());
+    if (function->isDeclaration() && function->uses().empty() &&
+        !referencedByData(module, function.get())) removed.push_back(function.get());
   module.eraseFunctions(removed);
   return removed.size();
 }
