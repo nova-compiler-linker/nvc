@@ -15,7 +15,9 @@ std::filesystem::path output;
 std::string emit(Fixture& f, const std::string& name) {
   auto result=lower(f.unit,f.options);
   if(!result) { for(auto& d:result.error().diagnostics) std::cerr<<d.id<<": "<<d.message<<'\n'; throw std::runtime_error("lowering failed: "+name); }
-  CHECK(nvc::ir::verify(*result.value().module).empty());
+  auto diagnostics=nvc::ir::verify(*result.value().module);
+  if(!diagnostics.empty()) { for(auto& d:diagnostics) std::cerr<<"verify "<<name<<": "<<d.message<<'\n'; }
+  CHECK(diagnostics.empty());
   auto text=emitBackendIR(*result.value().module); CHECK(text);
   if(!output.empty()) { std::ofstream file(output/(name+".ll")); file<<text.value(); std::ofstream(output/(name+".json"))<<emitBackendManifest(result.value()); }
   // Every current pass must remain conservative on newly supported operations.
@@ -95,6 +97,13 @@ void objects() {
   ast::CallExpr virtual_call{bm,ast::DispatchKind::Virtual,f.scope(),cast,ast::ParameterEffectKind::None,{},std::nullopt};
   f.body(entry,{f.stmt(ast::DeclStmt{object}),f.ret(entry,f.expr(f.int_t,virtual_call))});
   auto text=emit(f,"virtual_call"); CHECK(text.find("call i32 %")!=std::string::npos);
+  auto value_begin=text.find("define i32 @\"Base.value\"");
+  CHECK(value_begin!=std::string::npos);
+  auto value_end=text.find("\n}",value_begin);
+  CHECK(value_end!=std::string::npos);
+  auto value_function=text.substr(value_begin,value_end-value_begin);
+  CHECK(value_function.find("__nova_rt_v1_roots_enter")==std::string::npos);
+  CHECK(value_function.find("__nova_rt_v1_region_enter")==std::string::npos);
 }
 void generators() {
   Fixture f; auto gen=f.function("generate",f.int_t,ast::ExecutionKind::Generator);

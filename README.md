@@ -15,7 +15,7 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="docs/README.md">项目文档</a> ·
   <a href="docs/spec/README.md">语言规范</a> ·
-  <a href="docs/benchmarks/end-to-end.md">Benchmark</a> ·
+  <a href="docs/benchmarks/performance.md">Benchmark</a> ·
   <a href="docs/brand/README.md">视觉资产</a> ·
   <a href="LICENSE">Apache 2.0</a>
 </p>
@@ -35,7 +35,7 @@ NVC 是 Nova 语言的编译器项目。前端、中端与 LLVM 18 后端已合�
 | 后端 | LLVM 18 IR → x86-64 Linux ELF 目标文件或汇编 | [后端构建](docs/backend/README.zh-CN.md) |
 | 公共诊断 | UTF-8 源位置、诊断编号、中英语言包与输出器 | [诊断 API](docs/diagnostics/README.md) |
 | Runtime | 首版 `nova_runtime`：非移动 mark-sweep GC、`{}` 格式化、`input` 解析、借用、协作式任务/流 | [runtime/README.md](runtime/README.md) |
-| Benchmark | Typed AST 与真实源码内核，先核对参考结果再计时 | [运行与测量边界](docs/benchmarks/README.md) |
+| Benchmark | Typed AST 与真实源码内核，先核对参考结果再计时 | [性能说明与图表](docs/benchmarks/performance.md) |
 
 ## 快速开始
 
@@ -112,9 +112,9 @@ macOS 可先安装 `llvm@18`，将上述路径替换为 `$(brew --prefix llvm@18
 
 完整标准库、`nvld`/`nvp` 与正式发布另行验收；当前 Runtime 的首版能力与限制见 [runtime/README.md](runtime/README.md)。原有分阶段/宿主兼容测量保留在 `benchmarks/components.py`，与正式端到端结果分别报告。
 
-[完整复现方式](docs/benchmarks/end-to-end.md) · [LLVM 18 端到端实测](docs/benchmarks/end-to-end-results.md) · [组件基准](docs/benchmarks/README.md)
+[完整复现方式与性能图表](docs/benchmarks/performance.md) · [基准驱动说明](benchmarks/README.md)
 
-与 Clang/GCC 的同算法编译与运行速度对比见 [编译器对比基准](docs/benchmarks/compiler-comparison.md)；优化实施与复测结果见 [编译性能优化报告](docs/benchmarks/compiler-optimization.md)。
+与 Clang/GCC 的同算法编译与运行速度对比、优化结果和图表统一见 [NVC 编译性能说明](docs/benchmarks/performance.md)。
 
 ## 文档与代码导航
 

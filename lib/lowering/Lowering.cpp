@@ -63,7 +63,26 @@ private:
   // binding.  Only these slots need region registration; scalar slots that are
   // never borrowed can stay in SSA and must not escape through region_bind.
   std::set<std::uint32_t> borrowed_slots_;
+  std::set<std::uint32_t> stack_variables_;
+  std::set<std::uint32_t> stack_expressions_;
+  std::set<std::uint32_t> stack_classes_;
+  std::map<std::uint32_t, std::size_t> class_constructs_, class_stack_constructs_;
+  std::set<std::uint32_t> raw_reference_params_;
+  std::optional<std::uint32_t> raw_borrow_id_;
+  void collectStackAllocations();
+  void collectRawReferences();
+  bool parameterEscapes(ast::DeclId parameter);
+  bool expressionContains(ast::ExprId id, ast::DeclId declaration, std::set<std::uint32_t>& seen);
+  bool localVariableHasSafeUses(ast::DeclId variable);
+  bool stackClassSafe(ast::DeclId declaration);
+  bool stackArraySafe(ast::TypeId type);
+  bool stackValue(ast::ExprId id);
   std::map<std::string, GlobalVariable*> string_globals_;
+  // Reuse one scratch aggregate slot per SSA value when extracting fields.
+  // String and array values are immutable SSA values, so storing the same
+  // aggregate again before a load is redundant and was a major source of
+  // allocas in string-heavy functions.
+  std::map<const Value*, Value*> aggregate_slots_;
   std::map<std::string, Function*> runtime_symbols_;
   std::uint32_t string_count_ = 0;
   std::map<std::uint32_t, Value*> globals_;
@@ -87,6 +106,7 @@ private:
   std::size_t data_count_ = 0;
   struct Loop { BasicBlock* exit; BasicBlock* next; };
   std::map<std::uint32_t, Loop> loops_;
+  std::map<std::uint32_t, std::pair<std::int64_t, std::int64_t>> loop_bounds_;
   Function* string_compare_ = nullptr;
   Value* roots_ = nullptr;
   std::map<std::uint32_t, Value*> values_;
@@ -97,7 +117,10 @@ private:
   std::set<std::uint32_t> scan_expr_, scan_stmt_;
   std::set<std::uint32_t> assigned_;
   bool scan_managed_ = false;
+  bool scan_borrowing_ = false;
   bool functionNeedsManaged(ast::DeclId id);
+  bool functionNeedsBorrowing(ast::DeclId id);
+  bool managedType(ast::TypeId id);
   void scanManagedType(ast::TypeId id);
   void scanManagedDecl(ast::DeclId id);
   void scanManagedExpr(ast::ExprId id);
@@ -114,6 +137,7 @@ private:
   std::map<std::uint32_t, std::size_t> loop_depths_;
   struct ClassLayout { std::size_t size = 8, alignment = 8, end = 8; std::map<std::uint32_t, std::size_t> fields; std::vector<std::uint32_t> methods; std::vector<std::size_t> pointers{0}; };
   std::map<std::uint32_t, ClassLayout> classes_;
+  std::map<std::uint32_t, DataConstant*> vtables_;
   std::set<std::uint32_t> building_classes_;
   Value& rt(const std::string& name, const Type& result, const std::vector<Value*>& args);
   std::size_t sizeOf(const Type& type);
@@ -123,7 +147,7 @@ private:
   void rootsEnter();
   void rootsLeave();
   void rootValue(Value& value);
-  void initializeRootSlot(Value& address, const Type& type);
+  void initializeRootSlot(Value& address, const Type& type, bool register_root = true);
   Value& heap(std::size_t bytes, std::size_t alignment, const std::vector<std::size_t>& pointers, std::size_t stride = 0, std::size_t repeat = 1);
   Value& offset(Value& address, std::size_t bytes);
   Value& readAt(Value& address, std::size_t bytes, const Type& type);
@@ -131,12 +155,12 @@ private:
   Value& objectValue(ast::ExprId id);
   void installVtable(Value& object, ast::DeclId id);
   void initializeFields(ast::DeclId id);
-  Value* construct(const ast::ConstructExpr& expression);
+  Value* construct(const ast::ConstructExpr& expression, ast::ExprId id);
   const Type& arrayType() { return context().structureType({&context().pointerType(), &context().pointerType()}); }
   Value& assembleArray(Value& data, Value& shape);
   Value& arrayPart(Value& value, unsigned index);
   Value& shapeValue(Value& shape, std::size_t index);
-  Value* arrayLiteral(const ast::ArrayLiteral& literal, ast::TypeId type);
+  Value* arrayLiteral(const ast::ArrayLiteral& literal, ast::TypeId type, ast::ExprId id);
   Value* arrayIndex(const ast::IndexExpr& index);
   void exitScopes(std::size_t depth);
   void suspendOn(Value& ready);
@@ -205,7 +229,7 @@ private:
   Constant evaluateConstant(ast::ExprId id);
   GlobalVariable& constantGlobal(std::string name, ast::TypeId type, const Constant& value, bool constant, ir::Linkage linkage);
   Value* emit(ast::ExprId id);
-  Value* emitPayload(const ast::Expr& expression);
+  Value* emitPayload(const ast::Expr& expression, ast::ExprId id);
   Value& requireValue(Value* value) { if (!value) fail("lowering_invalid_ast", "void expression used as a value"); return *value; }
   void emit(ast::StmtId id);
   Value* lowerBlock(const ast::BlockExpr& block);
@@ -277,8 +301,11 @@ Value& Lowerer::assembleString(Value& pointer, Value& length) {
   return mark(builder().load(stringType(), temporary));
 }
 Value& Lowerer::stringLiteral(const std::string& bytes) {
-  auto& data = module().addData(".nova.bytes." + std::to_string(data_count_++), bytes);
-  return assembleString(data, integer(64, static_cast<std::int64_t>(bytes.size())));
+  // Literal bytes are immutable. Keeping one internal global per distinct
+  // literal avoids rebuilding a stack aggregate for every use, and lets
+  // source-location strings be shared by trap and borrow checks.
+  auto& global = stringGlobal(bytes);
+  return mark(builder().load(stringType(), global));
 }
 GlobalVariable& Lowerer::stringGlobal(const std::string& bytes) {
   auto found = string_globals_.find(bytes);
@@ -290,8 +317,15 @@ GlobalVariable& Lowerer::stringGlobal(const std::string& bytes) {
   return global;
 }
 Value& Lowerer::stringPart(Value& string, unsigned index) {
-  auto& temporary = slot(stringType()); builder().store(string, temporary);
-  auto& address = builder().addressElement(temporary, stringType(), {index});
+  auto found = aggregate_slots_.find(&string);
+  Value* temporary = nullptr;
+  if (found == aggregate_slots_.end()) {
+    auto& created = slot(stringType());
+    aggregate_slots_[&string] = &created;
+    temporary = &created;
+  } else temporary = found->second;
+  builder().store(string, *temporary);
+  auto& address = builder().addressElement(*temporary, stringType(), {index});
   return builder().load(stringType().elementType(index), address);
 }
 Function& Lowerer::runtime(const std::string& name, const Type& result, const std::vector<const Type*>& parameters,
@@ -410,10 +444,18 @@ Value& Lowerer::checkedInteger(ast::BinaryOp op, Value& left, Value& right) {
   auto& b = builder().cast(Opcode::SExt, right, context().intType(64));
   Opcode opcode = op == ast::BinaryOp::Add ? Opcode::Add : op == ast::BinaryOp::Subtract ? Opcode::Sub : Opcode::Mul;
   auto& wide = builder().binary(opcode, a, b);
-  auto& low = builder().compare(Predicate::SLT, wide, integer(64, std::numeric_limits<std::int32_t>::min()));
-  auto& high = builder().compare(Predicate::SGT, wide, integer(64, std::numeric_limits<std::int32_t>::max()));
-  auto& overflow = builder().binary(Opcode::Or, low, high);
-  guard(overflow, "NOVA-R-INT-OVERFLOW", options_.runtime.arithmetic_code);
+  if (op == ast::BinaryOp::Add || op == ast::BinaryOp::Subtract) {
+    // The signed i32 result fits iff (wide + 2^31) is in [0, 2^32).  One
+    // unsigned compare replaces two signed compares and the OR.
+    auto& shifted = builder().binary(Opcode::Add, wide, integer(64, static_cast<std::int64_t>(1) << 31));
+    auto& overflow = builder().compare(Predicate::UGT, shifted, integer(64, 0xFFFFFFFFLL));
+    guard(overflow, "NOVA-R-INT-OVERFLOW", options_.runtime.arithmetic_code);
+  } else {
+    auto& low = builder().compare(Predicate::SLT, wide, integer(64, std::numeric_limits<std::int32_t>::min()));
+    auto& high = builder().compare(Predicate::SGT, wide, integer(64, std::numeric_limits<std::int32_t>::max()));
+    auto& overflow = builder().binary(Opcode::Or, low, high);
+    guard(overflow, "NOVA-R-INT-OVERFLOW", options_.runtime.arithmetic_code);
+  }
   return mark(builder().cast(Opcode::Trunc, wide, context().intType(32)));
 }
 
@@ -663,7 +705,7 @@ void Lowerer::local(ast::DeclId id) {
       fail("lowering_invalid_ast", "reference initializer must produce a borrow address");
     slots_[id.value] = &address; return;
   }
-  auto& address = slot(type(v.type)); slots_[id.value] = &address; initializeRootSlot(address, type(v.type));
+  auto& address = slot(type(v.type)); slots_[id.value] = &address; initializeRootSlot(address, type(v.type), !stack_variables_.count(id.value));
   const auto& slot_type = type(v.type);
   if(!regions_.empty() && (slot_type.kind() == TypeKind::Pointer || slot_type.isAggregate() || borrowed_slots_.count(id.value)))
     (void)rt("region_bind",context().voidType(),{regions_.back(),&address});
@@ -678,7 +720,7 @@ void Lowerer::lowerFunction(ast::DeclId id) {
   if (function(id).execution != ast::ExecutionKind::Sync) { lowerAsync(id); return; }
   function_id_ = id.value; function_ = functions_.at(id.value); block_ = &function_->addBlock();
   function_managed_ = functionNeedsManaged(id);
-  function_borrowing_ = function_managed_;
+  function_borrowing_ = functionNeedsBorrowing(id);
   borrow_handles_.clear();borrow_values_.clear();regions_.clear();all_regions_.clear();loop_region_depths_.clear();
   rootsEnter();
   if(function_borrowing_){auto& function_region=rt("region_enter",context().pointerType(),{&context().nullPointer()});regions_.push_back(&function_region);all_regions_[function(id).function_scope.value]=&function_region;}
@@ -687,7 +729,10 @@ void Lowerer::lowerFunction(ast::DeclId id) {
   if (f.self_parameter) { auto& self = slot(context().pointerType()); builder().store(function_->argument(0), self); slots_[f.self_parameter->value] = &self; rootValue(function_->argument(0)); }
   for (std::size_t i = 0; i < f.parameters.size(); ++i) {
     const auto pid = f.parameters[i]; const auto& v = variable(pid);
-    if (v.binding != ast::BindingMode::Value) { slots_[pid.value] = &function_->argument(i + (f.self_parameter ? 1 : 0)); borrow_handles_.insert(slots_[pid.value]); }
+    if (v.binding != ast::BindingMode::Value) {
+      slots_[pid.value] = &function_->argument(i + (f.self_parameter ? 1 : 0));
+      if (!raw_reference_params_.count(pid.value)) borrow_handles_.insert(slots_[pid.value]);
+    }
     else {
       const auto& slot_type = type(v.type);
       if (slot_type.kind() != TypeKind::Pointer && !slot_type.isAggregate() &&
@@ -754,6 +799,8 @@ LoweredModule Lowerer::run() {
   for (const auto& d : unit_.declarations) if(const auto* v=std::get_if<ast::VariableDecl>(&d.payload);v&&v->binding!=ast::BindingMode::Value)borrowing_needed_=true;
   managed_needed_ |= borrowing_needed_;
   for (const auto& d : unit_.declarations) if (const auto* f = std::get_if<ast::FunctionDecl>(&d.payload); f && f->execution != ast::ExecutionKind::Sync) managed_needed_ = true;
+  collectStackAllocations();
+  collectRawReferences();
   for(std::uint32_t i=1;i<=unit_.declarations.size();++i)if(std::holds_alternative<ast::ClassDecl>(unit_.declarations[i-1].payload)) (void)classLayout({i});
   declareFunctions();
   // Global values are compile-time constants; evaluating mutable initializers at
@@ -880,7 +927,7 @@ Value* Lowerer::emit(ast::ExprId id) {
   if (active_expr_.size() + active_stmt_.size() > 512) fail("lowering_capacity", "AST nesting exceeds the supported depth of 512");
   if (!active_expr_.insert(id.value).second) fail("lowering_invalid_ast", "expression evaluation cycle");
 
-  auto* result = emitPayload(e);
+  auto* result = emitPayload(e, id);
   if (!block_->terminated()) {
     if (e.info.category == ast::Category::Void) {
       if (!builtin(e.info.type, ast::BuiltinKind::Void) || result) fail("lowering_invalid_ast", "invalid void expression result");
@@ -892,13 +939,14 @@ Value* Lowerer::emit(ast::ExprId id) {
     if (e.info.completion == ast::Completion::NoNormalCompletion) fail("lowering_invalid_ast", "NoNormalCompletion expression unexpectedly falls through");
   }
   if (result && !block_->terminated()) {
-    if (e.info.category == ast::Category::Borrow && !borrow_handles_.count(result)) result = &makeBorrow(*result,e);
+    if (e.info.category == ast::Category::Borrow && !borrow_handles_.count(result) &&
+        (!raw_borrow_id_ || *raw_borrow_id_ != id.value)) result = &makeBorrow(*result,e);
     rootValue(*result); evaluated_[id.value] = result;
     if (e.info.borrow) borrow_values_[e.info.borrow->value] = result;
   }
   active_expr_.erase(id.value); current_ = previous; return result;
 }
-Value* Lowerer::emitPayload(const ast::Expr& e) {
+Value* Lowerer::emitPayload(const ast::Expr& e, ast::ExprId id) {
   return std::visit(Visit{
     [&](const ast::BoolLiteral& n) -> Value* { if (!builtin(e.info.type, ast::BuiltinKind::Bool)) fail("lowering_invalid_ast", "bool literal type mismatch"); return &integer(1, n.value); },
     [&](const ast::CharLiteral& n) -> Value* { if (n.value > 127 || !builtin(e.info.type, ast::BuiltinKind::Char)) fail("lowering_invalid_ast", "source char literal must be ASCII"); return &integer(8, n.value); },
@@ -911,7 +959,7 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
       if (e.info.category != ast::Category::Place || !sameType(v.type, e.info.type)) fail("lowering_invalid_ast", "variable reference must be a place of its declared type");
       if (e.info.access.may_write_place && ((v.binding == ast::BindingMode::Value && v.binding_readonly) || v.binding == ast::BindingMode::ReadOnlyAlias || v.binding == ast::BindingMode::CallReadOnlyAlias)) fail("lowering_invalid_ast", "readonly variable advertised as writable");
       auto found = slots_.find(n.declaration.value);
-      if (found != slots_.end()) return v.binding == ast::BindingMode::Value ? found->second : &borrowAddress(*found->second);
+      if (found != slots_.end()) return v.binding == ast::BindingMode::Value || raw_reference_params_.count(n.declaration.value) ? found->second : &borrowAddress(*found->second);
       auto global = globals_.find(n.declaration.value); if (global != globals_.end()) {
         noteAbiUse(n.declaration,"storage-access"); return global->second;
       }
@@ -1102,7 +1150,7 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
     [&](const ast::BlockExpr& n) -> Value* { return lowerBlock(n); },
     [&](const ast::IfExpr& n) -> Value* { return lowerIf(n, e.info); },
     [&](const ast::MatchExpr& n) -> Value* { return lowerMatch(n, e.info); },
-    [&](const ast::ConstructExpr& n) -> Value* { return construct(n); },
+    [&](const ast::ConstructExpr& n) -> Value* { return construct(n, id); },
     [&](const ast::FieldExpr& n) -> Value* {
       auto& object = objectValue(n.object);
       const auto& field = declaration(n.field); if (!field.owner_class) fail("lowering_invalid_ast", "field has no owning class");
@@ -1111,7 +1159,7 @@ Value* Lowerer::emitPayload(const ast::Expr& e) {
       if (found == layout.fields.end()) fail("lowering_invalid_ast", "instance field missing from class layout");
       return &offset(object, found->second);
     },
-    [&](const ast::ArrayLiteral& n) -> Value* { return arrayLiteral(n, e.info.type); },
+    [&](const ast::ArrayLiteral& n) -> Value* { return arrayLiteral(n, e.info.type, id); },
     [&](const ast::AwaitExpr& n) -> Value* { return awaitTask(n, e.info.type); }
   }, e.payload);
 }
@@ -1330,7 +1378,10 @@ Value* Lowerer::lowerCall(const ast::CallExpr& n) {
     const auto& input = expression(argument.expression);
     if (argument.binding != parameter.binding || !parameterType(input.info.type, parameter.type)) fail("lowering_invalid_ast", "call binding/type mismatch");
     if (parameter.binding == ast::BindingMode::Value ? input.info.category != ast::Category::Value : input.info.category != ast::Category::Borrow) fail("lowering_invalid_ast", "call argument category mismatch");
-    auto* value = emit(argument.expression); if (block_->terminated()) return nullptr;
+    const bool raw_reference = parameter.binding != ast::BindingMode::Value &&
+                               raw_reference_params_.count(f.parameters[i].value) != 0;
+    if (raw_reference) raw_borrow_id_ = argument.expression.value;
+    auto* value = emit(argument.expression); raw_borrow_id_.reset(); if (block_->terminated()) return nullptr;
     if (parameter.binding == ast::BindingMode::Value && f.linkage == ast::Linkage::ImportedNative &&
         (builtin(parameter.type, ast::BuiltinKind::String) || type(parameter.type).isAggregate())) {
       auto& descriptor = slot(type(parameter.type)); builder().store(requireValue(value), descriptor); value = &descriptor;
@@ -1383,11 +1434,15 @@ void Lowerer::lowerRange(ast::StmtId id, const ast::ForRangeStmt& n) {
   auto* start = emit(n.start); if (block_->terminated()) return;
   auto* stop = emit(n.stop); if (block_->terminated()) return;
   auto* step = emit(n.step); if (block_->terminated()) return;
-  if (step->kind() == ValueKind::ConstantInt && static_cast<ConstantInt*>(step)->bits() == 0) fail("nova_zero_step", "NOVA-R-ZERO-STEP: constant zero range step");
-  auto& zero = builder().compare(Predicate::EQ, *step, integer(32, 0)); guard(zero, "NOVA-R-ZERO-STEP", options_.runtime.zero_step_code);
+  std::optional<std::int64_t> literal_step;
+  if (const auto* literal = std::get_if<ast::IntLiteral>(&expression(n.step).payload)) literal_step = literal->value;
+  if (literal_step && *literal_step == 0) fail("nova_zero_step", "NOVA-R-ZERO-STEP: constant zero range step");
+  if (!literal_step) {
+    auto& zero = builder().compare(Predicate::EQ, *step, integer(32, 0)); guard(zero, "NOVA-R-ZERO-STEP", options_.runtime.zero_step_code);
+  }
   auto& first = builder().cast(Opcode::SExt, *start, context().intType(64));
   auto& last = builder().cast(Opcode::SExt, *stop, context().intType(64));
-  auto& increment = builder().cast(Opcode::SExt, *step, context().intType(64));
+  auto& increment = literal_step ? integer(64, *literal_step) : static_cast<Value&>(builder().cast(Opcode::SExt, *step, context().intType(64)));
   auto* preheader = block_;
   const bool direct_variable = !async_ && borrowed_slots_.count(n.variable.value) == 0;
   Value* variable_slot = nullptr;
@@ -1410,12 +1465,27 @@ void Lowerer::lowerRange(ast::StmtId id, const ast::ForRangeStmt& n) {
   else { cursor_phi = &builder().phi(context().intType(64)); current = cursor_phi; static_cast<Instruction*>(cursor_phi)->addIncoming(first, *preheader); }
   auto& positive = builder().compare(Predicate::SGT, increment, integer(64, 0));
   auto& ascending = builder().compare(Predicate::SLT, *current, last); auto& descending = builder().compare(Predicate::SGT, *current, last);
-  auto& continues = builder().select(positive, ascending, descending); builder().conditionalBranch(continues, body, exit);
+  Value* continues = literal_step ? (*literal_step > 0 ? &ascending : &descending) : &static_cast<Value&>(builder().select(positive, ascending, descending));
+  builder().conditionalBranch(*continues, body, exit);
   block_ = &body; auto& element = builder().cast(Opcode::Trunc, *current, context().intType(32));
   if (variable_slot) { builder().store(element, *variable_slot); iterationSlot(n.body,*variable_slot); }
   else values_[n.variable.value] = &element;
   loops_[id.value] = {&exit, &advance}; loop_depths_[id.value] = scope_stack_.size(); loop_region_depths_[id.value]=regions_.size();
+  std::optional<std::pair<std::int64_t, std::int64_t>> bounds;
+  const auto* start_literal = std::get_if<ast::IntLiteral>(&expression(n.start).payload);
+  const auto* stop_literal = std::get_if<ast::IntLiteral>(&expression(n.stop).payload);
+  if (start_literal && stop_literal && literal_step && *literal_step != 0) {
+    if (*literal_step > 0) bounds = std::make_pair(static_cast<std::int64_t>(start_literal->value),
+                                                    static_cast<std::int64_t>(stop_literal->value) - 1);
+    else bounds = std::make_pair(static_cast<std::int64_t>(stop_literal->value) + 1,
+                                 static_cast<std::int64_t>(start_literal->value));
+  }
+  std::optional<std::pair<std::int64_t, std::int64_t>> previous_bounds;
+  auto previous = loop_bounds_.find(n.variable.value);
+  if (previous != loop_bounds_.end()) previous_bounds = previous->second;
+  if (bounds) loop_bounds_[n.variable.value] = *bounds;
   (void)emit(n.body); if (!block_->terminated()) builder().branch(advance);
+  if (previous_bounds) loop_bounds_[n.variable.value] = *previous_bounds; else loop_bounds_.erase(n.variable.value);
   block_ = &advance; auto& next = builder().add(*current, increment);
   if (async_) builder().store(next, *cursor_slot);
   else static_cast<Instruction*>(cursor_phi)->addIncoming(next, advance);

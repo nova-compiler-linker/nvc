@@ -176,6 +176,10 @@ def variants_for(case_dir, compiler, clang, gcc, bridge, backend, backend_opt,
            '--manifest', manifest_path, '--output', object_path, '--emit', 'obj',
            '--opt', str(backend_opt)], None)],
         [object_path])
+    variants['nvc_object_native'] = (
+        [([*compiler, '--target', TARGET, '--emit=obj', '--backend', backend,
+           '--backend-opt', str(backend_opt), '-o', object_path, *pass_args, nova_path], None)],
+        [object_path])
     variants['clang_ir_O0'] = (
         [([*clang, '-O0', '-std=c++17', '-S', '-emit-llvm', cpp_path, '-o', clang_ir_path], None)],
         [clang_ir_path])
@@ -310,6 +314,7 @@ def main():
             'NVC source->IR includes the delivery manifest when -o is used; the no-pass variant writes IR to stdout without a manifest.',
             'Clang -O2/-O0 source->LLVM IR is the closest counterpart to NVC source->IR; Clang/GCC object builds include their own code generators.',
             'NVC object builds add the Python manifest bridge and a separate LLVM 18 backend process.',
+            'nvc_object_native uses the compiler driver object mode and invokes the LLVM 18 backend directly; no Python bridge or final link.',
             'Wall time includes process startup and file I/O; peak RSS and CPU time come from one GNU time run per variant.',
         ],
         'workloads': {},

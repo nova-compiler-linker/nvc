@@ -6,7 +6,10 @@ void references() {
   Fixture f; auto callee=f.function("increment"); auto p=f.parameter(callee,"p",f.int_t,ast::BindingMode::MutableAlias);
   f.body(callee,{f.stmt(ast::ExprStmt{f.assign(p,f.binary(ast::BinaryOp::Add,f.read(p),f.number(1)))}),f.ret(callee,f.read(p))});
   auto entry=f.function();auto x=f.variable("x",f.int_t,f.number(41));
-  f.body(entry,{f.stmt(ast::DeclStmt{x}),f.ret(entry,f.call(callee,{bind(f,f.place(x))}))});emit(f,"reference_call");
+  f.body(entry,{f.stmt(ast::DeclStmt{x}),f.ret(entry,f.call(callee,{bind(f,f.place(x))}))});
+  auto reference_text=emit(f,"reference_call");
+  CHECK(reference_text.find("__nova_rt_v1_roots_enter")==std::string::npos);
+  CHECK(reference_text.find("__nova_rt_v1_region_enter")==std::string::npos);
 
   Fixture r;auto identity=r.function("identity"); r.fn(identity).result.mode=ast::ResultMode::MutableBorrow;
   auto param=r.parameter(identity,"p",r.int_t,ast::BindingMode::MutableAlias);
@@ -20,6 +23,15 @@ void references() {
   Fixture t;auto read=t.function("read");auto q=t.parameter(read,"q",t.int_t,ast::BindingMode::CallReadOnlyAlias);t.body(read,{t.ret(read,t.read(q))});
   auto e=t.function();auto temporary=t.expr(t.int_t,ast::MaterializeTemporaryExpr{t.number(42),t.scope()},ast::Category::Place);
   t.body(e,{t.ret(e,t.call(read,{bind(t,temporary,ast::BindingMode::CallReadOnlyAlias)}))});emit(t,"temporary_reference");
+
+  Fixture priv;auto increment=priv.function("increment");priv.fn(increment).linkage=ast::Linkage::Internal;
+  auto arg=priv.parameter(increment,"q",priv.int_t,ast::BindingMode::MutableAlias);
+  priv.body(increment,{priv.stmt(ast::ExprStmt{priv.assign(arg,priv.binary(ast::BinaryOp::Add,priv.read(arg),priv.number(1)))}),priv.ret(increment,priv.read(arg))});
+  auto pe=priv.function();auto px=priv.variable("x",priv.int_t,priv.number(41));
+  priv.body(pe,{priv.stmt(ast::DeclStmt{px}),priv.ret(pe,priv.call(increment,{bind(priv,priv.place(px))}))});
+  auto private_reference=emit(priv,"private_reference");
+  CHECK(private_reference.find("__nova_rt_v1_borrow_create")==std::string::npos);
+  CHECK(private_reference.find("__nova_rt_v1_borrow_address")==std::string::npos);
 }
 void views() {
   Fixture f;auto fn=f.function();auto owner=f.string("aéz");
@@ -49,7 +61,10 @@ void arrayIteration() {
   auto sum=f.variable("sum",f.int_t,f.number(0));auto item=f.variable("item",f.int_t);
   auto body=f.block({f.stmt(ast::ExprStmt{f.assign(sum,f.binary(ast::BinaryOp::Add,f.read(sum),f.read(item)))})});
   auto loop=f.stmt(ast::ForEachStmt{item,f.scope(),ast::IterableKind::Array,f.read(array),body});
-  f.body(fn,{f.stmt(ast::DeclStmt{array}),f.stmt(ast::DeclStmt{sum}),loop,f.ret(fn,f.read(sum))});emit(f,"array_each");
+  f.body(fn,{f.stmt(ast::DeclStmt{array}),f.stmt(ast::DeclStmt{sum}),loop,f.ret(fn,f.read(sum))});
+  auto array_text=emit(f,"array_each");
+  CHECK(array_text.find("__nova_rt_v1_allocate")==std::string::npos);
+  CHECK(array_text.find("alloca [12 x i8]")!=std::string::npos);
 }
 void taskExits() {
   Fixture f;auto global=f.variable("counter",f.int_t,f.number(0),ast::Storage::StaticField);

@@ -285,7 +285,7 @@ private:
   Linkage linkage_;
   bool unnamed_address_;
 };
-struct DataRelocation { std::size_t offset; DataConstant* target; };
+struct DataRelocation { std::size_t offset; const Value* target; };
 // Named byte storage with optional pointer relocations; no LLVM dependency.
 class DataConstant final : public Value {
 public:

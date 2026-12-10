@@ -74,7 +74,7 @@ python3 tests/lowering/check_delivery.py --generator build/clang-release/nvc-low
 
 AST 契约的代码块与实现头由 `middle.contract` 自动逐字核对（忽略说明注释）。`middle.lowering` 直接构造合法/非法 Typed AST，不依赖前端实现。`middle.delivery` 可用 `-DNVC_ENABLE_DELIVERY_TESTS=ON` 加入 CTest，要求 Python、Clang 与 llvm-as；可用 `NVC_BACKEND_EXECUTABLE` 选择实际后端。常规 Debug/Release 仍能在只有 C++17 工具链时构建。
 
-真实前端输出与错误用例已由 `compiler.interface` / `compiler.source-delivery` 接入。仍需联合验收：Runtime 的 GC 与弱 owner/代际失效协议，Linux 目标机执行和原生包链接。未决输入、容量超限和不支持的目标均显式报错，不生成半合法交付件。基准测试入口与上游用例迁移要求见 [基准说明](../benchmarks/README.md)。
+真实前端输出与错误用例已由 `compiler.interface` / `compiler.source-delivery` 接入。仍需联合验收：Runtime 的 GC 与弱 owner/代际失效协议，Linux 目标机执行和原生包链接。未决输入、容量超限和不支持的目标均显式报错，不生成半合法交付件。基准测试入口与上游用例迁移要求见 [性能说明与图表](../benchmarks/performance.md)。
 
 参考语义：[LLVM 18 LangRef](https://releases.llvm.org/18.1.8/docs/LangRef.html)、[LLVM 18 Coroutines](https://releases.llvm.org/18.1.8/docs/Coroutines.html)。状态机是本项目实现；引用资料不表示使用 LLVM 源码或 coro Pass。
 

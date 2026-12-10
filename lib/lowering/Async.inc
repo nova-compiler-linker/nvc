@@ -43,6 +43,17 @@ void Lowerer::spillFrame(Function& function, std::vector<std::size_t>& pointers)
   std::vector<Instruction*> original, allocas;
   std::map<const Instruction*, std::size_t> slots;
   std::map<const Instruction*, Instruction*> following;
+  std::set<const Instruction*> forced;
+  // Scope/region/stream handles are consumed by the cancellation dispatcher
+  // that is appended after spilling, so they must exist in the frame even if
+  // their current use sites are local.
+  auto force = [&](Value* value) {
+    if (value && value->kind() == ValueKind::Instruction) forced.insert(static_cast<Instruction*>(value));
+  };
+  for (const auto& entry : scope_handles_) force(entry.second);
+  for (const auto& entry : all_regions_) force(entry.second);
+  for (const auto& entry : loop_streams_) force(entry.second);
+  for (auto* value : regions_) force(value);
   auto record = [&](const Type& type, std::size_t at) {
     if (type.kind() == TypeKind::Pointer || type.isAggregate()) pointers.push_back(at);
     if (&type == &arrayType()) pointers.push_back(at+8);
@@ -61,6 +72,39 @@ void Lowerer::spillFrame(Function& function, std::vector<std::size_t>& pointers)
       }
     }
   }
+  // Scalar SSA values that are only read in their defining block never need a
+  // frame slot. Pointers and aggregates stay spilled (the frame descriptor is
+  // also the GC root map), but arithmetic, comparisons and casts do not.
+  std::map<const Instruction*, std::set<const BasicBlock*>> uses;
+  for (const auto& block : function.blocks()) {
+    for (const auto& instruction : block->instructions()) {
+      for (std::size_t i = 0; i < instruction->operandCount(); ++i) {
+        auto& operand = instruction->operand(i);
+        if (operand.kind() != ValueKind::Instruction) continue;
+        const BasicBlock* use_block = &instruction->block();
+        if (instruction->opcode() == Opcode::Phi) use_block = &static_cast<BasicBlock&>(instruction->operand(i+1));
+        uses[static_cast<const Instruction*>(&operand)].insert(use_block);
+      }
+    }
+  }
+  for (auto it = spill_offsets_.begin(); it != spill_offsets_.end();) {
+    auto* value = it->first;
+    const auto* definition = static_cast<const Instruction*>(value);
+    if (definition->type().kind() == TypeKind::Pointer || definition->type().isAggregate() ||
+        forced.count(const_cast<Instruction*>(definition))) {
+      ++it;
+      continue;
+    }
+    auto found = uses.find(definition);
+    bool external = false;
+    if (found != uses.end()) for (const auto* block : found->second) if (block != &definition->block()) { external = true; break; }
+    if (external) {
+      ++it;
+    } else {
+      following.erase(definition);
+      it = spill_offsets_.erase(it);
+    }
+  }
   auto address = [&](Builder& b, std::size_t at) -> Value& {
     return b.pointerOffset(function.argument(0), context().intType(8), integer(64, static_cast<std::int64_t>(at)));
   };
@@ -70,7 +114,7 @@ void Lowerer::spillFrame(Function& function, std::vector<std::size_t>& pointers)
     auto local = slots.find(&definition);
     if (local != slots.end()) return address(b, local->second);
     auto stored = spill_offsets_.find(&definition);
-    if (stored == spill_offsets_.end()) fail("lowering_invalid_ir", "task operand lacks a persistent frame slot");
+    if (stored == spill_offsets_.end()) return input;
     auto& pointer = address(b, stored->second); auto& value = b.load(definition.type(), pointer); value.setAlignment(1); return value;
   };
   for (auto* value : original) {
@@ -85,7 +129,7 @@ void Lowerer::spillFrame(Function& function, std::vector<std::size_t>& pointers)
         Builder b(value->block()); b.setInsertBefore(*value); value->setOperand(i, reload(value->operand(i), b));
       }
     }
-    if (!value->type().isVoid()) {
+    if (!value->type().isVoid() && spill_offsets_.find(value) != spill_offsets_.end()) {
       Builder b(value->block()); b.setInsertBefore(*following.at(value));
       auto& pointer = address(b, spill_offsets_.at(value)); auto& store = b.store(*value, pointer); store.setAlignment(1);
     }

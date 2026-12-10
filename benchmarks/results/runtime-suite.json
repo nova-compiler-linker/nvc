@@ -1,0 +1,882 @@
+{
+  "schema": 1,
+  "scope": "executable kernel matrix; NVC full passes + LLVM backend; C++ O2",
+  "host": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+  "target": "x86_64-unknown-linux-gnu",
+  "compiler_sha256": "5f34cf339cecac39ae6ef6d190ba67e52b170ca66300b7967726d8eea7fe4e2e",
+  "backend_sha256": "362a94d0a21b1def0ac18456d5a786d564d9fb0f58b3c61c504bedea28ee48df",
+  "runtime_sha256": "62364dc8f313af370cacc233dde6e43405ea6e9f4a6809ac1ba18ab7e5274783",
+  "calls_per_run": 20000,
+  "iterations": 5,
+  "warmup": 1,
+  "passes": [
+    "mem2reg",
+    "sroa",
+    "instcombine",
+    "simplifycfg",
+    "sccp",
+    "gvn",
+    "dce",
+    "licm",
+    "indvars",
+    "loop-unroll",
+    "reassociate",
+    "inline",
+    "function-attrs",
+    "ipsccp",
+    "globalopt",
+    "globaldce",
+    "strip-dead-prototypes",
+    "verify"
+  ],
+  "kernels": [
+    "arith_chain",
+    "nested_loop",
+    "countdown",
+    "array_write",
+    "array_sum",
+    "array_iter",
+    "strings",
+    "string_slice",
+    "class_fields",
+    "class_virtual",
+    "class_virtual_loop",
+    "references",
+    "reference_swap",
+    "match",
+    "branch_chain",
+    "recursion",
+    "gcd",
+    "call_chain"
+  ],
+  "cases": [
+    {
+      "name": "arith_chain",
+      "checksum": 3512563,
+      "source_bytes": 64,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2152,
+          "runtime_samples_ns": [
+            29996,
+            29946,
+            30076,
+            29946,
+            29816
+          ],
+          "runtime_median_ns": 29946,
+          "checksum": 3512563
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 984,
+          "runtime_samples_ns": [
+            30657,
+            46086,
+            46186,
+            30717,
+            30817
+          ],
+          "runtime_median_ns": 30817,
+          "checksum": 3512563
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1232,
+          "runtime_samples_ns": [
+            29275,
+            43972,
+            44583,
+            29205,
+            29174
+          ],
+          "runtime_median_ns": 29275,
+          "checksum": 3512563
+        }
+      }
+    },
+    {
+      "name": "nested_loop",
+      "checksum": 16639289,
+      "source_bytes": 121,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2280,
+          "runtime_samples_ns": [
+            974133,
+            888875,
+            880158,
+            928799,
+            908201
+          ],
+          "runtime_median_ns": 908201,
+          "checksum": 16639289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 960,
+          "runtime_samples_ns": [
+            30267,
+            30276,
+            30697,
+            30657,
+            30376
+          ],
+          "runtime_median_ns": 30376,
+          "checksum": 16639289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1216,
+          "runtime_samples_ns": [
+            31108,
+            31168,
+            31238,
+            31098,
+            31229
+          ],
+          "runtime_median_ns": 31168,
+          "checksum": 16639289
+        }
+      }
+    },
+    {
+      "name": "countdown",
+      "checksum": 3679289,
+      "source_bytes": 103,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2208,
+          "runtime_samples_ns": [
+            232523,
+            232633,
+            232513,
+            232513,
+            233676
+          ],
+          "runtime_median_ns": 232523,
+          "checksum": 3679289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 960,
+          "runtime_samples_ns": [
+            31428,
+            31258,
+            31348,
+            47058,
+            40476
+          ],
+          "runtime_median_ns": 31428,
+          "checksum": 3679289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1216,
+          "runtime_samples_ns": [
+            47839,
+            40936,
+            47529,
+            40074,
+            35657
+          ],
+          "runtime_median_ns": 40936,
+          "checksum": 3679289
+        }
+      }
+    },
+    {
+      "name": "array_write",
+      "checksum": 17748624,
+      "source_bytes": 209,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2960,
+          "runtime_samples_ns": [
+            8587258,
+            8585338,
+            8712685,
+            10502988,
+            8998216
+          ],
+          "runtime_median_ns": 8712685,
+          "checksum": 17748624
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 968,
+          "runtime_samples_ns": [
+            30317,
+            30106,
+            30176,
+            30076,
+            30136
+          ],
+          "runtime_median_ns": 30136,
+          "checksum": 17748624
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1688,
+          "runtime_samples_ns": [
+            82363,
+            76362,
+            80721,
+            77184,
+            79829
+          ],
+          "runtime_median_ns": 79829,
+          "checksum": 17748624
+        }
+      }
+    },
+    {
+      "name": "array_sum",
+      "checksum": 1679289,
+      "source_bytes": 149,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2312,
+          "runtime_samples_ns": [
+            141794,
+            141293,
+            141083,
+            141894,
+            143076
+          ],
+          "runtime_median_ns": 141794,
+          "checksum": 1679289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 960,
+          "runtime_samples_ns": [
+            40575,
+            45054,
+            30617,
+            30386,
+            30066
+          ],
+          "runtime_median_ns": 30617,
+          "checksum": 1679289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1208,
+          "runtime_samples_ns": [
+            30316,
+            30216,
+            30347,
+            30176,
+            30647
+          ],
+          "runtime_median_ns": 30316,
+          "checksum": 1679289
+        }
+      }
+    },
+    {
+      "name": "array_iter",
+      "checksum": 1679289,
+      "source_bytes": 139,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2368,
+          "runtime_samples_ns": [
+            378545,
+            134210,
+            153256,
+            134481,
+            226662
+          ],
+          "runtime_median_ns": 153256,
+          "checksum": 1679289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 960,
+          "runtime_samples_ns": [
+            29986,
+            44433,
+            44984,
+            29996,
+            29696
+          ],
+          "runtime_median_ns": 29996,
+          "checksum": 1679289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1208,
+          "runtime_samples_ns": [
+            41066,
+            40967,
+            30287,
+            30006,
+            30597
+          ],
+          "runtime_median_ns": 30597,
+          "checksum": 1679289
+        }
+      }
+    },
+    {
+      "name": "strings",
+      "checksum": 142268698,
+      "source_bytes": 168,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2680,
+          "runtime_samples_ns": [
+            4134238,
+            2291917,
+            2316072,
+            2317846,
+            2289002
+          ],
+          "runtime_median_ns": 2316072,
+          "checksum": 142268698
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 1208,
+          "runtime_samples_ns": [
+            1338913,
+            1479094,
+            1306753,
+            1480627,
+            1343752
+          ],
+          "runtime_median_ns": 1343752,
+          "checksum": 142268698
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1560,
+          "runtime_samples_ns": [
+            1230661,
+            1209542,
+            1214692,
+            1217246,
+            1225431
+          ],
+          "runtime_median_ns": 1217246,
+          "checksum": 142268698
+        }
+      }
+    },
+    {
+      "name": "string_slice",
+      "checksum": 5019289,
+      "source_bytes": 122,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 5272,
+          "runtime_samples_ns": [
+            3410199,
+            3658663,
+            3758598,
+            3534112,
+            3522518
+          ],
+          "runtime_median_ns": 3534112,
+          "checksum": 5019289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 960,
+          "runtime_samples_ns": [
+            45054,
+            29996,
+            30437,
+            30126,
+            30107
+          ],
+          "runtime_median_ns": 30126,
+          "checksum": 5019289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 4024,
+          "runtime_samples_ns": [
+            170368,
+            217756,
+            170368,
+            168624,
+            170387
+          ],
+          "runtime_median_ns": 170368,
+          "checksum": 5019289
+        }
+      }
+    },
+    {
+      "name": "class_fields",
+      "checksum": 142034496,
+      "source_bytes": 304,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2784,
+          "runtime_samples_ns": [
+            2743848,
+            2748268,
+            2710747,
+            2750511,
+            2751974
+          ],
+          "runtime_median_ns": 2748268,
+          "checksum": 142034496
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 1712,
+          "runtime_samples_ns": [
+            2479537,
+            2463708,
+            2498442,
+            2496739,
+            2507049
+          ],
+          "runtime_median_ns": 2496739,
+          "checksum": 142034496
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1992,
+          "runtime_samples_ns": [
+            2426959,
+            2433361,
+            2401731,
+            2408845,
+            2383869
+          ],
+          "runtime_median_ns": 2408845,
+          "checksum": 142034496
+        }
+      }
+    },
+    {
+      "name": "class_virtual",
+      "checksum": 999289,
+      "source_bytes": 336,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 3024,
+          "runtime_samples_ns": [
+            873386,
+            1037532,
+            860612,
+            1023035,
+            927888
+          ],
+          "runtime_median_ns": 927888,
+          "checksum": 999289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 960,
+          "runtime_samples_ns": [
+            45996,
+            36708,
+            30998,
+            31007,
+            30947
+          ],
+          "runtime_median_ns": 31007,
+          "checksum": 999289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1216,
+          "runtime_samples_ns": [
+            30327,
+            30777,
+            30457,
+            30537,
+            30797
+          ],
+          "runtime_median_ns": 30537,
+          "checksum": 999289
+        }
+      }
+    },
+    {
+      "name": "class_virtual_loop",
+      "checksum": 3519289,
+      "source_bytes": 399,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 3536,
+          "runtime_samples_ns": [
+            2160042,
+            2140986,
+            2198343,
+            2137069,
+            2192843
+          ],
+          "runtime_median_ns": 2160042,
+          "checksum": 3519289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 3664,
+          "runtime_samples_ns": [
+            1311101,
+            1312523,
+            1304109,
+            1300501,
+            1291204
+          ],
+          "runtime_median_ns": 1304109,
+          "checksum": 3519289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1224,
+          "runtime_samples_ns": [
+            30447,
+            30327,
+            30346,
+            30326,
+            30466
+          ],
+          "runtime_median_ns": 30346,
+          "checksum": 3519289
+        }
+      }
+    },
+    {
+      "name": "references",
+      "checksum": 2239289,
+      "source_bytes": 144,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 1744,
+          "runtime_samples_ns": [
+            1291164,
+            1311903,
+            1291164,
+            1308426,
+            1297245
+          ],
+          "runtime_median_ns": 1297245,
+          "checksum": 2239289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 1120,
+          "runtime_samples_ns": [
+            1674989,
+            1359180,
+            1333893,
+            1307394,
+            1309429
+          ],
+          "runtime_median_ns": 1333893,
+          "checksum": 2239289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1536,
+          "runtime_samples_ns": [
+            1346417,
+            1346337,
+            1359942,
+            1346647,
+            1367687
+          ],
+          "runtime_median_ns": 1346647,
+          "checksum": 2239289
+        }
+      }
+    },
+    {
+      "name": "reference_swap",
+      "checksum": 97028189,
+      "source_bytes": 198,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2288,
+          "runtime_samples_ns": [
+            314265,
+            279030,
+            281805,
+            317461,
+            281805
+          ],
+          "runtime_median_ns": 281805,
+          "checksum": 97028189
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 1472,
+          "runtime_samples_ns": [
+            558190,
+            831548,
+            548902,
+            560694,
+            546187
+          ],
+          "runtime_median_ns": 558190,
+          "checksum": 97028189
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1544,
+          "runtime_samples_ns": [
+            713679,
+            950751,
+            911737,
+            709992,
+            679835
+          ],
+          "runtime_median_ns": 713679,
+          "checksum": 97028189
+        }
+      }
+    },
+    {
+      "name": "match",
+      "checksum": 14720000,
+      "source_bytes": 382,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 4288,
+          "runtime_samples_ns": [
+            1700856,
+            1484093,
+            1535979,
+            1539747,
+            1429241
+          ],
+          "runtime_median_ns": 1535979,
+          "checksum": 14720000
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 2536,
+          "runtime_samples_ns": [
+            809497,
+            827621,
+            828583,
+            1193411,
+            1191829
+          ],
+          "runtime_median_ns": 828583,
+          "checksum": 14720000
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1848,
+          "runtime_samples_ns": [
+            3710228,
+            1717828,
+            1711336,
+            1774473,
+            1727857
+          ],
+          "runtime_median_ns": 1727857,
+          "checksum": 14720000
+        }
+      }
+    },
+    {
+      "name": "branch_chain",
+      "checksum": 291848,
+      "source_bytes": 445,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 6176,
+          "runtime_samples_ns": [
+            75961,
+            136214,
+            75130,
+            79037,
+            75510
+          ],
+          "runtime_median_ns": 75961,
+          "checksum": 291848
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 1480,
+          "runtime_samples_ns": [
+            50535,
+            50043,
+            50013,
+            50043,
+            50034
+          ],
+          "runtime_median_ns": 50043,
+          "checksum": 291848
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1304,
+          "runtime_samples_ns": [
+            57828,
+            57307,
+            86361,
+            57326,
+            73176
+          ],
+          "runtime_median_ns": 57828,
+          "checksum": 291848
+        }
+      }
+    },
+    {
+      "name": "recursion",
+      "checksum": 2059289,
+      "source_bytes": 143,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 2696,
+          "runtime_samples_ns": [
+            4199799,
+            4181797,
+            4172298,
+            4158773,
+            4099063
+          ],
+          "runtime_median_ns": 4172298,
+          "checksum": 2059289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 1136,
+          "runtime_samples_ns": [
+            1821221,
+            1832622,
+            1806413,
+            1797335,
+            1816771
+          ],
+          "runtime_median_ns": 1816771,
+          "checksum": 2059289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 2288,
+          "runtime_samples_ns": [
+            923299,
+            916797,
+            1086312,
+            943537,
+            910855
+          ],
+          "runtime_median_ns": 923299,
+          "checksum": 2059289
+        }
+      }
+    },
+    {
+      "name": "gcd",
+      "checksum": 124937,
+      "source_bytes": 110,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 1880,
+          "runtime_samples_ns": [
+            132827,
+            162162,
+            193620,
+            136143,
+            132667
+          ],
+          "runtime_median_ns": 136143,
+          "checksum": 124937
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 976,
+          "runtime_samples_ns": [
+            180285,
+            122819,
+            123871,
+            123239,
+            183903
+          ],
+          "runtime_median_ns": 123871,
+          "checksum": 124937
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1224,
+          "runtime_samples_ns": [
+            124642,
+            122958,
+            184243,
+            122138,
+            122678
+          ],
+          "runtime_median_ns": 122958,
+          "checksum": 124937
+        }
+      }
+    },
+    {
+      "name": "call_chain",
+      "checksum": 1119289,
+      "source_bytes": 500,
+      "variants": {
+        "nvc": {
+          "compiler": "nvc",
+          "object_bytes": 4904,
+          "runtime_samples_ns": [
+            211944,
+            206174,
+            173804,
+            174665,
+            173814
+          ],
+          "runtime_median_ns": 174665,
+          "checksum": 1119289
+        },
+        "clang": {
+          "compiler": "clang",
+          "object_bytes": 1720,
+          "runtime_samples_ns": [
+            201264,
+            135722,
+            175257,
+            135712,
+            135712
+          ],
+          "runtime_median_ns": 135722,
+          "checksum": 1119289
+        },
+        "gcc": {
+          "compiler": "gcc",
+          "object_bytes": 1944,
+          "runtime_samples_ns": [
+            156652,
+            163885,
+            133007,
+            135001,
+            133659
+          ],
+          "runtime_median_ns": 135001,
+          "checksum": 1119289
+        }
+      }
+    }
+  ]
+}

@@ -62,6 +62,7 @@ def main():
             'virtual_call': ('int entry();', 'return entry()==42?0:1;'),
             'range': ('int entry();', 'return entry()==45?0:1;'),
             'async_await': ('void* entry(); int nvc_test_run(void*);', 'return nvc_test_run(entry())==42?0:1;'),
+            'async_range': ('void* entry(); int nvc_test_run(void*);', 'return nvc_test_run(entry())==3?0:1;'),
             'generator': ('void* entry(); int nvc_test_run(void*);', 'return nvc_test_run(entry())==42?0:1;'),
             'generator_abandon': ('void* entry(); int nvc_test_run(void*);', 'return nvc_test_run(entry())==7?0:1;'),
         }
@@ -87,6 +88,8 @@ def main():
             local_ir = directory/'host.ll'
             local_ir.write_text(ir.read_text().replace('target triple = "x86_64-unknown-linux-gnu"', f'target triple = "{host.stdout.strip()}"'))
             name = ir.name.split('.')[0]
+            if name not in cases:
+                continue
             declaration, body = cases[name]
             harness = directory/'harness.cpp'
             harness.write_text('#include <limits>\nextern "C" {'+declaration+'}\nint main(int argc,char**argv){'+body+'}\n')

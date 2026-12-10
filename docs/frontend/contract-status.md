@@ -56,7 +56,7 @@ python3 tools/backend_bridge.py --backend /path/to/nova-llvm-backend \
 - `compiler.source-delivery` 通过 `NVC_ENABLE_DELIVERY_TESTS=ON` 启用：真实源码分别生成优化前后 IR，校验文本、x86-64 ELF、实际执行结果及带源位置的 trap。
 - `NVC_BACKEND_EXECUTABLE` 指定实际 LLVM 18 后端时沿用清单桥接。未指定时明确用已安装 Clang 作兼容验证；跨宿主执行使用单独的宿主目标副本，不改变交付目标。
 - 测试链接 `RuntimeFixture.cpp`，它是测试替身，不能代表生产 GC、调度器、标准库格式化或输入实现。
-- 本机已安装 LLVM 18.1.8，实际后端生成汇编、组装 x86-64 ELF 及真实源码交付已验收；报告见 [端到端实测](../benchmarks/end-to-end-results.md)。
+- 本机已安装 LLVM 18.1.8，实际后端生成汇编、组装 x86-64 ELF 及真实源码交付已验收；性能与端到端说明见 [性能说明](../benchmarks/performance.md)。
 - 生产 Runtime、原生包、动态全局初始化及其他目标 profile 不在本次验收范围。
 
 前端根目录旧契约副本仍可从原提交 `0d63a7798144ffab1c4fff4c6c44663b4bc94a26` 查阅，

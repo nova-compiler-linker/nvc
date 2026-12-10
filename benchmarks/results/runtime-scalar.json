@@ -1,0 +1,295 @@
+{
+  "schema": 1,
+  "scope": "equivalent scalar Nova/C++ kernels; source-to-object compile time and native executable call-loop time",
+  "host": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+  "target": "x86_64-unknown-linux-gnu",
+  "nvc_sha256": "5f34cf339cecac39ae6ef6d190ba67e52b170ca66300b7967726d8eea7fe4e2e",
+  "nvc_revision": "c5a9821217c833d5824981b2899f1705d7291e62",
+  "backend_sha256": "362a94d0a21b1def0ac18456d5a786d564d9fb0f58b3c61c504bedea28ee48df",
+  "runtime_path": "/home/yys/nvc/build/clang-release/runtime/libnova_runtime.a",
+  "benchmark_script_sha256": "58fe6a819de2c04968d30ef13d489649aca5cb42574e0d5a9bef3be7005a28c7",
+  "kernel_generator_sha256": "55fbf68044fcb3ca1431571f41118589142298cba48bfd5da60778b8babd3655",
+  "logical_cpu_count": 16,
+  "source_dirty": true,
+  "backend_version": "Nova LLVM backend (x86-64 Linux, LLVM 18.1.8)",
+  "llvm_version": "18.1.8",
+  "clang": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "gcc": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+  "passes": [
+    "mem2reg",
+    "instcombine",
+    "simplifycfg",
+    "sccp",
+    "gvn",
+    "dce",
+    "verify"
+  ],
+  "runtime_sha256": "62364dc8f313af370cacc233dde6e43405ea6e9f4a6809ac1ba18ab7e5274783",
+  "cpp_optimization": "-O2",
+  "backend_optimization": 2,
+  "warmup": 2,
+  "iterations": 7,
+  "calls_per_run": 100000,
+  "size_parameter": 32,
+  "notes": [
+    "C++ is a semantic translation of the same bounded scalar kernels, not Nova source.",
+    "The kernels use small bounded inputs; call-loop timing includes each language’s function entry and runtime support costs.",
+    "Compile time includes compiler process startup and object emission; linking is excluded.",
+    "Runtime uses the same harness and call count; NVC links the repository nova_runtime-v1 library.",
+    "Optimization levels are each compiler family’s stated configuration and are not identical pass pipelines."
+  ],
+  "cases": [
+    {
+      "name": "range_sum",
+      "nova_source_sha256": "70f08597c6cc597e922e93d77ed00c9936a4bdf2c7e66ab9b3734126507f774f",
+      "cpp_source_sha256": "5a965792495ee71c9bc631bd5b006aed675d1db2aabf3b04bdc917256a7dc142",
+      "variants": {
+        "nvc": {
+          "compiler": "Nova LLVM backend (x86-64 Linux, LLVM 18.1.8)",
+          "object_bytes": 1576,
+          "compile_samples_ms": [
+            50.095622,
+            50.643483,
+            51.626746,
+            51.193447,
+            49.44989,
+            51.641541,
+            51.553739
+          ],
+          "compile_median_ms": 51.193447,
+          "runtime_samples_ns": [
+            2435804,
+            2378157,
+            2388307,
+            2900550,
+            2407863,
+            2418271,
+            4094673
+          ],
+          "runtime_median_ns": 2418271,
+          "checksum": 151980680
+        },
+        "clang": {
+          "compiler": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+          "object_bytes": 984,
+          "compile_samples_ms": [
+            23.327789,
+            23.091259,
+            23.222894,
+            24.253332,
+            25.443939,
+            23.475004,
+            23.211754
+          ],
+          "compile_median_ms": 23.327789,
+          "runtime_samples_ns": [
+            156872,
+            157113,
+            157513,
+            156612,
+            201606,
+            157614,
+            206003
+          ],
+          "runtime_median_ns": 157513,
+          "checksum": 151980680
+        },
+        "gcc": {
+          "compiler": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+          "object_bytes": 1256,
+          "compile_samples_ms": [
+            17.099654,
+            17.199972,
+            19.780505,
+            18.651523,
+            19.710645,
+            18.984073,
+            20.616432
+          ],
+          "compile_median_ms": 18.984073,
+          "runtime_samples_ns": [
+            911496,
+            685417,
+            684825,
+            760226,
+            926585,
+            861694,
+            705283
+          ],
+          "runtime_median_ns": 760226,
+          "checksum": 151980680
+        }
+      },
+      "checksum": 151980680,
+      "cpp_reference_sha256": "5a965792495ee71c9bc631bd5b006aed675d1db2aabf3b04bdc917256a7dc142"
+    },
+    {
+      "name": "branch_chain",
+      "nova_source_sha256": "271d5961bb3b5ea7d2a8eb0a60810d25e5acd60bc21a46e0557fa22db98aa989",
+      "cpp_source_sha256": "0da2cb0d5532ad4be0b86f68519d240376ebde794ba7eb3a0a087c513dabd099",
+      "variants": {
+        "nvc": {
+          "compiler": "Nova LLVM backend (x86-64 Linux, LLVM 18.1.8)",
+          "object_bytes": 11384,
+          "compile_samples_ms": [
+            55.102125,
+            55.268905,
+            59.33787,
+            58.034072,
+            56.261282,
+            58.184302,
+            57.31258
+          ],
+          "compile_median_ms": 57.31258,
+          "runtime_samples_ns": [
+            715372,
+            673864,
+            673865,
+            677211,
+            683262,
+            670408,
+            931625
+          ],
+          "runtime_median_ns": 677211,
+          "checksum": 2655632
+        },
+        "clang": {
+          "compiler": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+          "object_bytes": 1832,
+          "compile_samples_ms": [
+            27.328407,
+            24.797816,
+            25.558743,
+            27.258517,
+            25.721756,
+            25.309308,
+            25.3533
+          ],
+          "compile_median_ms": 25.558743,
+          "runtime_samples_ns": [
+            296562,
+            501644,
+            306200,
+            298035,
+            299328,
+            305148,
+            298015
+          ],
+          "runtime_median_ns": 299328,
+          "checksum": 2655632
+        },
+        "gcc": {
+          "compiler": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+          "object_bytes": 1416,
+          "compile_samples_ms": [
+            22.664544,
+            22.87635,
+            20.397283,
+            19.059364,
+            19.221754,
+            18.698232,
+            19.237666
+          ],
+          "compile_median_ms": 19.237666,
+          "runtime_samples_ns": [
+            434970,
+            434919,
+            434859,
+            441842,
+            436943,
+            439218,
+            439178
+          ],
+          "runtime_median_ns": 436943,
+          "checksum": 2655632
+        }
+      },
+      "checksum": 2655632,
+      "cpp_reference_sha256": "0da2cb0d5532ad4be0b86f68519d240376ebde794ba7eb3a0a087c513dabd099"
+    },
+    {
+      "name": "call_chain",
+      "nova_source_sha256": "cc8bcddb448226a086d37790f77261f23c3c31d20427d860b44d90cf380553ef",
+      "cpp_source_sha256": "8a1ded658563a98e646235e1ed6105d60e6ac973ac2489b0a97c62342041525f",
+      "variants": {
+        "nvc": {
+          "compiler": "Nova LLVM backend (x86-64 Linux, LLVM 18.1.8)",
+          "object_bytes": 1888,
+          "compile_samples_ms": [
+            50.069697,
+            59.846948,
+            51.724196,
+            49.807619,
+            51.569439,
+            52.274722,
+            50.692757
+          ],
+          "compile_median_ms": 51.569439,
+          "runtime_samples_ns": [
+            2883779,
+            3199146,
+            2877717,
+            2863631,
+            2868591,
+            2837493,
+            2863691
+          ],
+          "runtime_median_ns": 2868591,
+          "checksum": 7999685
+        },
+        "clang": {
+          "compiler": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+          "object_bytes": 1264,
+          "compile_samples_ms": [
+            23.314345,
+            25.6808,
+            23.447233,
+            23.814035,
+            23.727094,
+            23.094035,
+            23.078075
+          ],
+          "compile_median_ms": 23.447233,
+          "runtime_samples_ns": [
+            2734130,
+            2805223,
+            2682464,
+            2694146,
+            2694607,
+            2707611,
+            3054767
+          ],
+          "runtime_median_ns": 2707611,
+          "checksum": 7999685
+        },
+        "gcc": {
+          "compiler": "g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0",
+          "object_bytes": 1528,
+          "compile_samples_ms": [
+            18.298255,
+            17.9402,
+            17.223706,
+            18.031489,
+            16.620133,
+            16.826465,
+            18.61144
+          ],
+          "compile_median_ms": 17.9402,
+          "runtime_samples_ns": [
+            2734461,
+            3110792,
+            2771550,
+            3072330,
+            2780536,
+            2838154,
+            2831371
+          ],
+          "runtime_median_ns": 2831371,
+          "checksum": 7999685
+        }
+      },
+      "checksum": 7999685,
+      "cpp_reference_sha256": "8a1ded658563a98e646235e1ed6105d60e6ac973ac2489b0a97c62342041525f"
+    }
+  ]
+}

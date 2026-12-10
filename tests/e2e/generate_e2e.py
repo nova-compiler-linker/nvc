@@ -180,6 +180,90 @@ def match_case(rng, i):
 '''}, 1 if expected == 1 else (255 if expected == -1 else 0), '')
 
 
+def nested_loops(rng, i):
+    n = rng.randint(0, 20)
+    expected = 36 + n
+    return ({f'case_{i}.nova': f'''function main() -> int {{
+ let s = 0;
+ for i in range(4) {{ for j in range(4) {{ s = s + i * j; }} }}
+ return s + {n};
+}}
+'''}, expected, '')
+
+
+def array_write(rng, i):
+    n = rng.randint(0, 5)
+    expected = 28 + 8 * n
+    return ({f'case_{i}.nova': f'''function main() -> int {{
+ let a: array[int | 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+ for i in range(8) {{ a[i] = i + {n}; }}
+ let s = 0; for i in range(8) {{ s = s + a[i]; }}
+ return s;
+}}
+'''}, expected, '')
+
+
+def array_iter(rng, i):
+    n = rng.randint(0, 20)
+    expected = 36 + n
+    return ({f'case_{i}.nova': f'''function main() -> int {{
+ let a: array[int | 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+ let s = 0; for e in a {{ s = s + e; }}
+ return s + {n};
+}}
+'''}, expected, '')
+
+
+def string_index(rng, i):
+    n = rng.randint(0, 20)
+    text = "abcdef"
+    total = sum(ord(text[(k + n) % len(text)]) for k in range(12))
+    expected = total % 251
+    return ({f'case_{i}.nova': f'''function main() -> int {{
+ let s = "{text}";
+ let total = 0;
+ for i in range(12) {{ total = total + int(s[(i + {n}) % {len(text)}]); }}
+ return total % 251;
+}}
+'''}, expected, '')
+
+
+def class_virtual(rng, i):
+    n = rng.randint(0, 20)
+    return ({f'case_{i}.nova': f'''class base {{
+ public {{
+  function __constructor__() {{}}
+  function value() -> int {{ return 1; }}
+ }}
+}}
+class derived <- public base {{
+ public {{
+  function __constructor__() {{ super.__constructor__(); }}
+  override function value() -> int {{ return 2; }}
+ }}
+}}
+function main() -> int {{ let b: base = derived(); return b.value() + {n}; }}
+'''}, 2 + n, '')
+
+
+def reference_loop(rng, i):
+    n = rng.randint(0, 20)
+    return ({f'case_{i}.nova': f'''private function bump(x: &int) -> void {{ x = x + 1; }}
+function main() -> int {{
+ let a = {n};
+ for i in range(8) {{ bump(a); }}
+ return a;
+}}
+'''}, n + 8, '')
+
+
+def branch_chain(rng, i):
+    n = rng.randint(0, 20)
+    expected = min(n, 8)
+    body = 'let s = 0; ' + ''.join(f'if {n} > {k} {{ s = s + 1; }} ' for k in range(8)) + 'return s;'
+    return ({f'case_{i}.nova': f'function main() -> int {{ {body} }}\n'}, expected, '')
+
+
 def trap_case(rng, i):
     return ({f'case_{i}.nova': '''function main() -> int { println("before trap"); let n = 2147483647; return n + 1; }
 '''}, 134, 'before trap\n', 'NOVA-R-')
@@ -201,6 +285,13 @@ VALID = [
     ('input', input_case, 5),
     ('match', match_case, 5),
     ('trap', trap_case, 5),
+    ('nested_loops', nested_loops, 8),
+    ('array_write', array_write, 8),
+    ('array_iter', array_iter, 8),
+    ('string_index', string_index, 8),
+    ('class_virtual', class_virtual, 8),
+    ('reference_loop', reference_loop, 8),
+    ('branch_chain', branch_chain, 8),
 ]
 
 

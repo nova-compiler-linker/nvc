@@ -82,6 +82,7 @@ def main():
     p.add_argument('--iterations', type=int, default=5)
     p.add_argument('--warmup', type=int, default=2)
     p.add_argument('--backend-opt', type=int, choices=range(4), default=2)
+    p.add_argument('--cpp-opt', default='-O2', help='C++ optimization flag (e.g. -O2 or -O3)')
     args = p.parse_args()
     if not (1 <= args.size <= 96 and 1 <= args.calls <= 100000000 and 1 <= args.iterations <= 100 and 0 <= args.warmup <= 20):
         p.error('size=1..96, calls=1..100000000, iterations=1..100 and warmup=0..20 required')
@@ -107,7 +108,7 @@ def main():
         'llvm_version': run([llvm/'llvm-config', '--version']),
         'clang': clang, 'gcc': gcc, 'passes': PASSES,
         'runtime_sha256': digest(args.runtime),
-        'cpp_optimization': '-O3', 'backend_optimization': args.backend_opt,
+        'cpp_optimization': args.cpp_opt, 'backend_optimization': args.backend_opt,
         'warmup': args.warmup, 'iterations': args.iterations, 'calls_per_run': args.calls,
         'size_parameter': args.size,
         'notes': ['C++ is a semantic translation of the same bounded scalar kernels, not Nova source.',
@@ -148,7 +149,7 @@ def main():
         variants = [('nvc', compile_nvc, nvc_obj, args.clang, symbols[0])]
         for label, compiler in [('clang', args.clang), ('gcc', args.gcc)]:
             obj = case_dir/(label+'.o')
-            cmd = [compiler, '-O3', '-std=c++17', '-c', cpp_src, '-o', obj]
+            cmd = [compiler, args.cpp_opt, '-std=c++17', '-c', cpp_src, '-o', obj]
             variants.append((label, lambda cmd=cmd: run(cmd), obj, compiler, None))
 
         checksums = set()

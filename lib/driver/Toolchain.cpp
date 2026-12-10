@@ -104,7 +104,26 @@ std::string invoke(const std::filesystem::path& tool,const std::vector<std::stri
 }
 #endif
 } // namespace
-std::string buildExecutable(const CompilationBatch& compilation,const ExecutableOptions& options) {
+std::string buildObject(const Compilation& compilation, const ObjectOptions& options) {
+#ifdef _WIN32
+  (void)compilation;(void)options;
+  throw std::runtime_error("native object emission currently requires a POSIX host");
+#else
+  if (options.backend.empty() || options.output.empty())
+    throw std::invalid_argument("object mode requires an explicit backend and output");
+  if (options.optimization < 0 || options.optimization > 3)
+    throw std::invalid_argument("object backend optimization must be 0..3");
+  Workspace workspace(std::nullopt);
+  auto ir = workspace.path / "module.ll";
+  write(ir, compilation.artifact.llvm_ir);
+  auto object = std::filesystem::absolute(options.output);
+  return invoke(options.backend,
+                {"--input", ir.string(), "--output", object.string(), "--emit", "obj",
+                 "--opt", std::to_string(options.optimization)},
+                workspace.path / "backend-response.json");
+#endif
+}
+std::string buildExecutable(const CompilationBatch& compilation, const ExecutableOptions& options) {
 #ifdef _WIN32
   (void)compilation;(void)options;
   throw std::runtime_error("NVLD executable orchestration currently requires a POSIX host");
@@ -112,6 +131,8 @@ std::string buildExecutable(const CompilationBatch& compilation,const Executable
   if(compilation.modules.empty()||options.backend.empty()||options.object_binder.empty()||options.linker.empty()||
       options.sdk.empty()||options.runtime_interface.empty()||options.output.empty()||options.root_package.empty())
     throw std::invalid_argument("executable mode requires modules and explicit backend, NVLD tools, SDK, Runtime interface, output and root package");
+  if (options.optimization < 0 || options.optimization > 3)
+    throw std::invalid_argument("executable backend optimization must be 0..3");
   // Capture absolute inputs before creating a private workspace. Never chdir.
   auto absolute=[](const std::filesystem::path& p){return std::filesystem::absolute(p).string();};
   if(options.save_temps && options.build_directory)
@@ -132,7 +153,7 @@ std::string buildExecutable(const CompilationBatch& compilation,const Executable
     auto prefix=workspace.path/("module-"+std::to_string(i));
     auto ir=prefix.string()+".ll",record=prefix.string()+".abi.json",object=prefix.string()+".o",bound=prefix.string()+".bound.o";
     write(ir,module.artifact.llvm_ir);write(record,module.artifact.abi_declarations);write(prefix.string()+".manifest.json",module.artifact.manifest);
-    invoke(options.backend,{"--input",ir,"--output",object,"--emit","obj"},prefix.string()+".backend-response.json");
+    invoke(options.backend,{"--input",ir,"--output",object,"--emit","obj","--opt",std::to_string(options.optimization)},prefix.string()+".backend-response.json");
     invoke(options.object_binder,{"--declarations","--runtime-interface",absolute(options.runtime_interface),object,record,bound},prefix.string()+".bind-response.json");
     std::filesystem::path selected=bound;
     if(persistent.path) {

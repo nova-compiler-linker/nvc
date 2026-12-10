@@ -35,18 +35,18 @@ python3 tests/e2e/run_e2e.py \
   --jobs 6
 ```
 
-`--scale 3` 生成 408 例；`--optimize-every 3` 让每三个用例再走一遍优化 Pass 管线并重新链接执行。报告在 `build/e2e-report/summary.md`。
+`--scale 3` 生成 576 例；`--optimize-every 3` 让每三个用例再走一遍优化 Pass 管线并重新链接执行。报告在 `build/e2e-report/summary.md`。
 
 ## 覆盖
 
 算术与常量、range/while 循环、数组与数组形参、递归/调用链、字符串/切片/长度、类/构造/继承/override、引用参数、async/await、生成器/流迭代、`match`、多模块、`input`、`println` 格式化、整数溢出 trap。
 
-每个用例都有独立的期望退出码和 stdout；trap 用例期望退出 134 且 stderr 含 `NOVA-R-`。默认 136 例（15 个方向），扩展到 408 例。
+每个用例都有独立的期望退出码和 stdout；trap 用例期望退出 134 且 stderr 含 `NOVA-R-`。默认 192 例（22 个方向），扩展到 576 例。
 
 ## 最近结果（2026-12-09）
 
-- 136 例：0 失败，6 并发 7.1 s；46 个额外优化编译。
-- 408 例（`--scale 3`）：0 失败，21.5 s；138 个额外优化编译。
+- 192 例：0 失败，8 并发 8.4 s。
+- 576 例（`--scale 3`）：0 失败，8 并发 24.4 s。
 - 官方 `nvld/tools/check-nvc-toolchain.py` 真实联调也通过：modules/math/async/input/trap 各 plain + optimized 共 10 个 ELF 实际执行，检查了 Runtime 输出、trap、N2/N3 缓存命中和 ABI 冲突保留旧产物。
 - 端到端过程中发现并修复：async range 生成器把每个元素重复产出两次。原因是 range 循环的 SSA `phi` 在 async 帧 spill/resume 后回边收到的是旧游标；现在 async range 强制使用 frame 槽中的游标，同步 range 继续用 SSA phi。回归在 `tests/lowering/lowering_test.cpp`（async range 不得出现 `phi i64`）和本目录的 generators 用例。
 

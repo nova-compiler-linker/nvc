@@ -16,7 +16,7 @@ mem2reg 将入口块中不逃逸、非 volatile、读取前必有写入的标量
 
 生产 Runtime、前端真实 AST 和 LLVM 18 后端实际联调须由联合环境验收；测试 Runtime 不实现生产 GC、完整标准库或输入。正式优化等级映射尚未冻结，不把全部 Pass 的登记顺序当优化等级。
 
-基准入口见 [基准说明](../benchmarks/README.md)：三个独立参考结果内核，区分 Typed AST lowering、优化和宿主执行时间。LLVM CodeGen 的 .ll 适合回归；整程序性能优先借鉴 llvm-test-suite，迁移为 Nova 后需重新核对语义与参考输出。
+基准入口见 [性能说明与图表](../benchmarks/performance.md)：三个独立参考结果内核，区分 Typed AST lowering、优化和宿主执行时间。LLVM CodeGen 的 .ll 适合回归；整程序性能优先借鉴 llvm-test-suite，迁移为 Nova 后需重新核对语义与参考输出。
 
 开发工具链为 Clang、CMake/CTest、LLDB，要求 CMake 3.21 及以上。macOS 可通过 Homebrew 安装当前稳定版：
 

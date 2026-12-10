@@ -100,25 +100,34 @@ public:
     }
   }
 
-  std::string reference(const Value& value) const {
+  const std::string& reference(const Value& value) {
     if (value.kind() == ValueKind::ConstantInt)
-      return integerText(static_cast<const ConstantInt&>(value));
-    if (value.kind() == ValueKind::NullPointer) return "null";
+      return cached(value, integerText(static_cast<const ConstantInt&>(value)));
+    if (value.kind() == ValueKind::NullPointer) {
+      static const std::string null = "null";
+      return null;
+    }
     if (value.kind() == ValueKind::ConstantFloat) {
       std::ostringstream text;
       text << "0x" << std::hex << std::uppercase << std::setw(16) << std::setfill('0')
            << static_cast<const ConstantFloat&>(value).bits();
-      return text.str();
+      return cached(value, text.str());
     }
     if (value.kind() == ValueKind::DataConstant)
-      return "@" + quote(static_cast<const DataConstant&>(value).name());
+      return cached(value, "@" + quote(static_cast<const DataConstant&>(value).name()));
     if (value.kind() == ValueKind::Function)
-      return "@" + quote(static_cast<const Function&>(value).name());
+      return cached(value, "@" + quote(static_cast<const Function&>(value).name()));
     if (value.kind() == ValueKind::GlobalVariable)
-      return "@" + quote(static_cast<const GlobalVariable&>(value).name());
+      return cached(value, "@" + quote(static_cast<const GlobalVariable&>(value).name()));
     return names_.at(&value);
   }
-  std::string typed(const Value& value) const { return typeText(value.type()) + " " + reference(value); }
+  const std::string& typeName(const Type& type) {
+    auto found = type_names_.find(&type);
+    if (found != type_names_.end()) return found->second;
+    auto result = type_names_.emplace(&type, typeText(type));
+    return result.first->second;
+  }
+  std::string typed(const Value& value) { return typeName(value.type()) + " " + reference(value); }
 
   void instruction(const Instruction& instruction) {
     output_ << "  ";
@@ -150,32 +159,32 @@ public:
     case Opcode::SExt: case Opcode::ZExt: case Opcode::Trunc: case Opcode::SIToFP: case Opcode::FPToSI: {
       const char* op = instruction.opcode() == Opcode::SExt ? "sext" : instruction.opcode() == Opcode::ZExt ? "zext" :
         instruction.opcode() == Opcode::Trunc ? "trunc" : instruction.opcode() == Opcode::SIToFP ? "sitofp" : "fptosi";
-      output_ << op << " " << typed(operand(0)) << " to " << typeText(instruction.type()); break;
+      output_ << op << " " << typed(operand(0)) << " to " << typeName(instruction.type()); break;
     }
     case Opcode::Select:
       output_ << "select " << typed(operand(0)) << ", " << typed(operand(1)) << ", " << typed(operand(2)); break;
     case Opcode::PointerOffset:
-      output_ << "getelementptr " << typeText(*instruction.memoryType()) << ", " << typed(operand(0)) << ", " << typed(operand(1)); break;
+      output_ << "getelementptr " << typeName(*instruction.memoryType()) << ", " << typed(operand(0)) << ", " << typed(operand(1)); break;
     case Opcode::ICmp:
       output_ << "icmp " << predicateText(instruction.predicate()) << " "
               << typed(operand(0)) << ", " << reference(operand(1));
       break;
     case Opcode::Phi:
-      output_ << "phi " << typeText(instruction.type()) << " ";
+      output_ << "phi " << typeName(instruction.type()) << " ";
       for (std::size_t i = 0; i < instruction.operandCount(); i += 2) {
         if (i) output_ << ", ";
         output_ << "[ " << reference(operand(i)) << ", " << reference(operand(i + 1)) << " ]";
       }
       break;
     case Opcode::Alloca:
-      output_ << "alloca " << typeText(*instruction.memoryType());
+      output_ << "alloca " << typeName(*instruction.memoryType());
       break;
     case Opcode::Load:
       output_ << "load " << (instruction.isVolatile() ? "volatile " : "")
-              << typeText(instruction.type()) << ", " << typed(operand(0));
+              << typeName(instruction.type()) << ", " << typed(operand(0));
       break;
     case Opcode::GEP:
-      output_ << "getelementptr " << typeText(*instruction.memoryType()) << ", " << typed(operand(0));
+      output_ << "getelementptr " << typeName(*instruction.memoryType()) << ", " << typed(operand(0));
       for (std::size_t i = 1; i < instruction.operandCount(); ++i) output_ << ", " << typed(operand(i));
       break;
     case Opcode::Store:
@@ -184,10 +193,10 @@ public:
       break;
     case Opcode::Call:
     case Opcode::IndirectCall:
-      output_ << "call " << (instruction.returnZeroExtend() ? "zeroext " : "") << typeText(instruction.type()) << " " << reference(operand(0)) << "(";
+      output_ << "call " << (instruction.returnZeroExtend() ? "zeroext " : "") << typeName(instruction.type()) << " " << reference(operand(0)) << "(";
       for (std::size_t i = 1; i < instruction.operandCount(); ++i) {
         if (i > 1) output_ << ", ";
-        output_ << typeText(operand(i).type()) << (instruction.argumentZeroExtend(i-1) ? " zeroext " : " ") << reference(operand(i));
+        output_ << typeName(operand(i).type()) << (instruction.argumentZeroExtend(i-1) ? " zeroext " : " ") << reference(operand(i));
       }
       output_ << ")";
       break;
@@ -215,6 +224,12 @@ public:
 private:
   std::ostream& output_;
   std::unordered_map<const Value*, std::string> names_;
+  std::unordered_map<const Value*, std::string> references_;
+  std::unordered_map<const Type*, std::string> type_names_;
+
+  const std::string& cached(const Value& value, std::string text) {
+    return references_.emplace(&value, std::move(text)).first->second;
+  }
 };
 } // namespace
 
@@ -240,7 +255,12 @@ std::string print(const Module& module, bool verify_first) {
         types.push_back(type); values.push_back(type+" c"+quote(bytes));
       };
       for (const auto& relocation : data->relocations()) {
-        segment(relocation.offset); types.push_back("ptr"); values.push_back("ptr @"+quote(relocation.target->name())); begin=relocation.offset+8;
+        segment(relocation.offset); types.push_back("ptr");
+        if (relocation.target->kind() == ValueKind::DataConstant)
+          values.push_back("ptr @"+quote(static_cast<const DataConstant&>(*relocation.target).name()));
+        else
+          values.push_back("ptr @"+quote(static_cast<const Function&>(*relocation.target).name()));
+        begin=relocation.offset+8;
       }
       segment(data->bytes().size()); output << "<{ ";
       for(std::size_t i=0;i<types.size();++i) { if(i)output<<", "; output<<types[i]; }

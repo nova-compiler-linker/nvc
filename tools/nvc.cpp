@@ -4,6 +4,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -17,6 +19,15 @@ void write(const std::string& path, const std::string& text) {
   stream << text;
   stream.close();
   if (!stream) throw std::runtime_error("cannot write output: " + path);
+}
+std::vector<std::string> defaultExecutablePasses() {
+  // Executable builds need a usable optimization pipeline by default.  The
+  // list is conservative: every transformation preserves trap, allocation,
+  // call-order and source-location semantics, and `verify` closes the pass set.
+  return {"mem2reg", "sroa", "instcombine", "simplifycfg", "sccp", "gvn",
+          "dce", "licm", "indvars", "loop-unroll", "reassociate", "inline",
+          "function-attrs", "ipsccp", "globalopt", "globaldce",
+          "strip-dead-prototypes", "verify"};
 }
 }
 int main(int argc, char** argv) {
@@ -32,6 +43,8 @@ int main(int argc, char** argv) {
     std::optional<std::string> primaryModule;
     nvc::driver::ExecutableOptions executable;
     std::string emit="ir";
+    int backend_opt=0;
+    bool backend_opt_set=false;
     for (int i = 1; i < argc; ++i) {
       std::string option = argv[i];
       auto value = [&]() -> std::string {
@@ -46,8 +59,15 @@ int main(int argc, char** argv) {
       else if (option == "--abi-package-origin") abiOrigin = value();
       else if (option == "--abi-package-version") abiVersion = value();
       else if (option == "--emit=exe") emit="exe";
+      else if (option == "--emit=obj") emit="obj";
       else if (option == "--emit=ir") emit="ir";
       else if (option == "--backend") executable.backend=value();
+      else if (option == "--backend-opt") {
+        auto text=value();
+        try { backend_opt=std::stoi(text); } catch(const std::exception&) { throw std::invalid_argument("--backend-opt must be 0, 1, 2, or 3"); }
+        if(backend_opt<0||backend_opt>3) throw std::invalid_argument("--backend-opt must be 0, 1, 2, or 3");
+        backend_opt_set=true; executable.optimization=backend_opt;
+      }
       else if (option == "--nvld-object-bind") executable.object_binder=value();
       else if (option == "--nvld-compiler-link") executable.linker=value();
       else if (option == "--sdk") executable.sdk=value();
@@ -65,8 +85,9 @@ int main(int argc, char** argv) {
       else if (option == "--entrypoint") lowering.emit_entrypoint = true;
       else if (option == "--verify-each") lowering.verify_each_pass = true;
       else if (option == "--help" || option == "-h") {
-        std::cout << "usage: nvc --target x86_64-unknown-linux-gnu [--entrypoint] [-o FILE.ll] [--manifest FILE.json] [--primary-module NAME] [--abi-declarations FILE.json --abi-package-origin ORIGIN --abi-package-version VERSION] [--pass NAME] [--package NAME] FILE.nova...\n";
-        std::cout << "executable mode: --emit=exe -o FILE --abi-package-origin ORIGIN --abi-package-version VERSION --backend FILE --nvld-object-bind FILE --nvld-compiler-link FILE --sdk FILE --runtime-interface FILE [--save-temps NEW_DIR|--build-directory DIR] [--link-package OBJ] [--link-native OBJ] [--link-cache-directory DIR] [--link-map FILE] [--link-trace FILE]\n";
+        std::cout << "usage: nvc --target x86_64-unknown-linux-gnu [--emit=ir|obj|exe] [--entrypoint] [-o FILE] [--manifest FILE.json] [--primary-module NAME] [--abi-declarations FILE.json --abi-package-origin ORIGIN --abi-package-version VERSION] [--pass NAME] [--package NAME] FILE.nova...\n";
+        std::cout << "object mode: --emit=obj -o FILE --backend FILE [--backend-opt 0|1|2|3] [--pass NAME] FILE.nova...\n";
+        std::cout << "executable mode: --emit=exe -o FILE --abi-package-origin ORIGIN --abi-package-version VERSION --backend FILE --nvld-object-bind FILE --nvld-compiler-link FILE --sdk FILE --runtime-interface FILE [--save-temps NEW_DIR|--build-directory DIR] [--backend-opt 0|1|2|3] [--link-package OBJ] [--link-native OBJ] [--link-cache-directory DIR] [--link-map FILE] [--link-trace FILE]\n";
         return 0;
       } else if (!option.empty() && option[0] == '-') throw std::invalid_argument("unknown option: " + option);
       else frontend.inputFiles.push_back(option);
@@ -77,8 +98,16 @@ int main(int argc, char** argv) {
       if(!manifest.empty()||!abiRecord.empty())throw std::invalid_argument("executable mode stores per-module artifacts with --save-temps; --manifest and --abi-declarations require IR mode");
       if(output.empty()||executable.backend.empty()||executable.object_binder.empty()||executable.linker.empty()||executable.sdk.empty()||executable.runtime_interface.empty())
         throw std::invalid_argument("executable mode requires output, backend, both NVLD tools, SDK and Runtime interface");
+      if(!backend_opt_set) executable.optimization=2;
+      if(passes.empty()) passes=defaultExecutablePasses();
       executable.output=output;executable.root_package=frontend.packageName;lowering.emit_entrypoint=true;
+    } else if(emit=="obj") {
+      if(backend_opt_set && (backend_opt<0||backend_opt>3)) throw std::invalid_argument("--backend-opt must be 0, 1, 2, or 3");
+      if(output.empty()||executable.backend.empty()) throw std::invalid_argument("object mode requires -o FILE and --backend FILE");
+      if(!manifest.empty()||!abiRecord.empty()||!executable.object_binder.empty()||!executable.linker.empty()||!executable.sdk.empty()||!executable.runtime_interface.empty()||executable.save_temps||executable.build_directory||executable.cache_directory||executable.map||executable.trace||!executable.package_objects.empty()||!executable.native_objects.empty())
+        throw std::invalid_argument("object mode accepts only -o, --backend, --backend-opt and compiler options");
     } else {
+      if(backend_opt_set) throw std::invalid_argument("--backend-opt requires --emit=obj");
       if(!executable.backend.empty()||!executable.object_binder.empty()||!executable.linker.empty()||!executable.sdk.empty()||!executable.runtime_interface.empty()||executable.save_temps||executable.build_directory||executable.cache_directory||executable.map||executable.trace||!executable.package_objects.empty()||!executable.native_objects.empty())
         throw std::invalid_argument("link toolchain options require --emit=exe");
       if (!output.empty() && manifest.empty()) manifest = output + ".json";
@@ -122,6 +151,11 @@ int main(int argc, char** argv) {
       return 1;
     }
     for (const auto& diagnostic : result.value().frontend_diagnostics) std::cerr << diagnostic << '\n';
+    if(emit=="obj") {
+      nvc::driver::ObjectOptions object{executable.backend, output, backend_opt};
+      std::cout << nvc::driver::buildObject(result.value(), object);
+      return std::cout ? 0 : 2;
+    }
     if (!abiRecord.empty()) write(abiRecord,result.value().artifact.abi_declarations);
     if (!manifest.empty()) write(manifest, result.value().artifact.manifest);
     if (!output.empty()) write(output, result.value().artifact.llvm_ir);

@@ -580,7 +580,13 @@ DataConstant& Module::addData(std::string name, std::string bytes, std::vector<D
   std::sort(relocations.begin(), relocations.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
   std::size_t end = 0;
   for (const auto& relocation : relocations) {
-    require(relocation.target && &relocation.target->module() == this && relocation.offset >= end &&
+    require(relocation.target != nullptr, "data relocation has no target");
+    const Module* target_module = nullptr;
+    if (relocation.target->kind() == ValueKind::DataConstant)
+      target_module = &static_cast<const DataConstant&>(*relocation.target).module();
+    else if (relocation.target->kind() == ValueKind::Function)
+      target_module = &static_cast<const Function&>(*relocation.target).module();
+    require(target_module == this && relocation.offset >= end &&
             relocation.offset <= bytes.size() && bytes.size()-relocation.offset >= 8, "invalid or overlapping data relocation");
     end = relocation.offset+8;
   }

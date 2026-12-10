@@ -76,4 +76,4 @@ The backend initializes LLVM's X86 target explicitly. An LLVM 18 build containin
 `x86_64-unknown-linux-gnu` assembly/ELF on another build host, including macOS/arm64.
 The supported output target/profile is unchanged. Native execution, linking and differential
 acceptance still require an x86-64 Linux environment; these are separate from cross-codegen checks.
-See [Nova source-to-assembly benchmark](../benchmarks/end-to-end.md).
+See [Nova performance report](../benchmarks/performance.md).
