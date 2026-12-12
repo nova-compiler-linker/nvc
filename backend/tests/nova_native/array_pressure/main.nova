@@ -1,0 +1,7 @@
+function sum(a: int, b: int, c: int, d: int, e: int, data: array[int | 4], f: int) -> int {
+    return a + b + c + d + e + data[0] + data[3] + f;
+}
+function main() -> int {
+    let data: array[int | 4] = [10, 20, 40, 60];
+    return sum(1, 2, 3, 4, 5, data, 6);
+}

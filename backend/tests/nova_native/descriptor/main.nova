@@ -1,0 +1,5 @@
+function main() -> int {
+    let data = helper::choose(1, 2, 3, 4, 5, "actual boundary", 6);
+    println("{}", data);
+    return data.length();
+}

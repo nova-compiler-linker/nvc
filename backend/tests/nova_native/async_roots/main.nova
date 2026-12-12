@@ -1,0 +1,29 @@
+class box {
+    private { value: int; }
+    public {
+        function __constructor__($value: int) { value = $value; }
+        function get() -> int { return value; }
+    }
+}
+async function make(n: int) -> int {
+    let t = box(n);
+    return t.get();
+}
+async function count(n: int) -> int {
+    let base = box(30);
+    for i in range(n) {
+        let task = make(i);
+        let offset = await task;
+        yield base.get() + offset;
+    }
+}
+async function main() -> int {
+    let stream = count(4);
+    let sum = 0;
+    for element in stream {
+        let extra = box(1);
+        sum = sum + element + extra.get();
+    }
+    println("sum={}", sum);
+    return sum;
+}

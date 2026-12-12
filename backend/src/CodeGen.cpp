@@ -1,4 +1,5 @@
 #include "nova/backend/CodeGen.h"
+#include "native/Native.h"
 
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
@@ -9,12 +10,14 @@
 #include "llvm/IRReader/IRReader.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/TargetParser/Triple.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -28,7 +31,7 @@ llvm::Error fail(const llvm::Twine &message) {
 }
 
 llvm::Error checkModule(llvm::Module &module, const CodeGenOptions &options,
-                        llvm::TargetMachine &machine) {
+                        const llvm::DataLayout &target_layout) {
   std::string diagnostics;
   llvm::raw_string_ostream diag_stream(diagnostics);
   if (llvm::verifyModule(module, &diag_stream))
@@ -40,13 +43,15 @@ llvm::Error checkModule(llvm::Module &module, const CodeGenOptions &options,
     return fail("input target triple '" + module.getTargetTriple() +
                 "' differs from selected target '" + options.triple + "'");
 
-  const std::string layout = machine.createDataLayout().getStringRepresentation();
+  const std::string layout = target_layout.getStringRepresentation();
+  if (!options.manifest_layout.empty() && options.manifest_layout != layout)
+    return fail("manifest DataLayout disagrees with selected target");
   if (!module.getDataLayoutStr().empty() && module.getDataLayoutStr() != layout)
     return fail("LLVM module DataLayout disagrees with target machine\n  module:  " +
                 module.getDataLayoutStr() + "\n  backend: " + layout);
 
   module.setTargetTriple(options.triple);
-  module.setDataLayout(machine.createDataLayout());
+  module.setDataLayout(target_layout);
   return llvm::Error::success();
 }
 
@@ -87,12 +92,32 @@ createMachine(const CodeGenOptions &options) {
 
 llvm::Error emitModule(llvm::Module &module, llvm::raw_pwrite_stream &output,
                        const CodeGenOptions &options) {
+  if (options.engine == Engine::Native) {
+    if (options.triple != "x86_64-unknown-linux-gnu")
+      return fail("native backend requires x86_64-unknown-linux-gnu");
+    static const llvm::DataLayout novaLayout(
+        "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128");
+    // Some LLVM 18 builds (including Debian LLVM 18.1.8) describe the
+    // same scalar target with an explicit i128 alignment. Evaluate storage
+    // with the declared variant, not a rewritten layout. Two explicit
+    // declarations must still agree exactly with one another.
+    static const llvm::DataLayout alignedI128Layout(
+        "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128");
+    const llvm::StringRef declared = options.manifest_layout.empty()
+                                        ? module.getDataLayoutStr()
+                                        : llvm::StringRef(options.manifest_layout);
+    const auto &layout = declared == alignedI128Layout.getStringRepresentation()
+                             ? alignedI128Layout : novaLayout;
+    if (auto error = checkModule(module, options, layout))
+      return error;
+    return native::emit(module, output, options);
+  }
   auto maybe_machine = createMachine(options);
   if (!maybe_machine)
     return maybe_machine.takeError();
   auto &machine = **maybe_machine;
 
-  if (llvm::Error error = checkModule(module, options, machine))
+  if (llvm::Error error = checkModule(module, options, machine.createDataLayout()))
     return error;
 
   {
@@ -153,8 +178,25 @@ llvm::Error compileIRFile(llvm::StringRef input_path, llvm::StringRef output_pat
 
   llvm::LLVMContext context;
   llvm::SMDiagnostic diagnostic;
+  // Verify and parse a private snapshot of the same bytes. In particular,
+  // don't checksum a mapped file that could then change under the reader.
+  auto buffer = llvm::MemoryBuffer::getFileAsStream(input_path);
+  if (!buffer) return fail("cannot read LLVM IR: " + buffer.getError().message());
+  if (!options.input_fingerprint.empty()) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char byte : (*buffer)->getBuffer()) {
+      hash ^= byte;
+      hash *= 1099511628211ULL;
+    }
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string actual(16, '0');
+    for (unsigned i = 0; i < 16; ++i) actual[15-i] = digits[(hash >> (i*4)) & 15];
+    if (actual != options.input_fingerprint)
+      return fail("input fingerprint " + actual + " does not match manifest " +
+                  options.input_fingerprint);
+  }
   std::unique_ptr<llvm::Module> module =
-      llvm::parseIRFile(input_path, diagnostic, context);
+      llvm::parseIR((*buffer)->getMemBufferRef(), diagnostic, context);
   if (!module) {
     std::string reason;
     llvm::raw_string_ostream stream(reason);

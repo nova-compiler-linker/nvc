@@ -14,6 +14,7 @@ class raw_pwrite_stream;
 
 namespace nova::backend {
 
+enum class Engine { LLVM, Native };
 enum class OutputKind { Object, Assembly };
 enum class RelocModel { Static, PIC };
 
@@ -24,6 +25,12 @@ struct CodeGenOptions {
   llvm::CodeGenOptLevel opt_level = llvm::CodeGenOptLevel::None;
   RelocModel reloc_model = RelocModel::Static;
   OutputKind output_kind = OutputKind::Object;
+  Engine engine = Engine::LLVM;
+  std::string manifest_layout;
+  std::string input_fingerprint;
+  unsigned native_loop_weight = 4;
+  unsigned native_frequency_weight = 16;
+  bool native_trace = false;
 };
 
 // In-process LLVM IR entry point. Module is mutated by codegen and must outlive

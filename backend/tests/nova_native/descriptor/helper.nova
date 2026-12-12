@@ -1,0 +1,6 @@
+function choose(a: int, b: int, c: int, d: int, e: int, label: string, f: int) -> string {
+    if a + b + c + d + e + f == 21 {
+        return label;
+    }
+    return "bad";
+}
