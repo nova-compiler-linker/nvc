@@ -131,7 +131,7 @@ macOS 可先安装 `llvm@18`，将上述路径替换为 `$(brew --prefix llvm@18
 
 [文档索引](docs/README.md) · [语言规范](docs/spec/README.md) · [AST 单文件契约](docs/middle-end/Nova-AST交接契约-单文件版.md) · [lowering](docs/middle-end/lowering.md)
 
-语言规则唯一实施来源是 `docs/spec/`；冲突时优先语言第 2、3、4 章。AST 契约是派生接口草案。各模块测试、外部工具兼容检查与整条编译链验收分别记录，不互相替代。
+语言规则唯一实施来源是 `docs/spec/Nova语言规范-1.0.md`。AST 契约是派生接口草案。各模块测试、外部工具兼容检查与整条编译链验收分别记录，不互相替代。
 
 ## Nova 视觉资产
 

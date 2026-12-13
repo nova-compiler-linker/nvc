@@ -1,6 +1,6 @@
 # 中端—Runtime ABI v1
 
-版本 `nova-runtime-v1`，默认符号前缀 `__nova_rt_v1_`。这是具体运行时接口设计，不是对语言规范的改写。语言实施优先级仍是 `docs/spec/` 第 2、3、4 章。完整 C++17 物理声明见 `include/nvc/runtime/ABI.h`；实际模块所需的符号/IR 签名见交付清单。所有调用采用所选 x86-64 Linux profile 的 C 调用约定，无异常穿越 Nova 帧。错误立即 trap；不得展开清理。
+版本 `nova-runtime-v1`，默认符号前缀 `__nova_rt_v1_`。这是具体运行时接口设计，不是对语言规范的改写。语言规范为 `docs/spec/Nova语言规范-1.0.md`。完整 C++17 物理声明见 `include/nvc/runtime/ABI.h`；实际模块所需的符号/IR 签名见交付清单。所有调用采用所选 x86-64 Linux profile 的 C 调用约定，无异常穿越 Nova 帧。错误立即 trap；不得展开清理。
 
 ## 数据与调用
 
