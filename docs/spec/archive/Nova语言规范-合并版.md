@@ -1,3 +1,5 @@
+> **已废止。** 本文件由《Nova 语言规范 1.0》取代，仅用于历史追溯，不具有规范效力。
+
 # Nova 语言规范（合并版 · 第 2–4 章）
 
 > **Nova Language Specification — Consolidated Edition (Clauses 2–4)**
